@@ -122,16 +122,20 @@ async function notebookMenu(db: NotesDB, n: Notebook, folders: { id: string; nam
   }
 }
 
-async function notebookForm(title: string, ok: string, init: Pick<Notebook, 'title' | 'color' | 'background'>) {
+async function notebookForm(title: string, ok: string, init: Pick<Notebook, 'title' | 'color' | 'background' | 'dark'>) {
   const name = h('input', { type: 'text', name: 'title', required: '', maxlength: '120', value: init.title, 'aria-label': 'Nome' });
+  const dark = h('input', { type: 'checkbox', name: 'dark', role: 'switch' });
+  dark.checked = !!init.dark;
   const data = await askForm(title, ok,
     h('label', { class: 'field' }, 'Nome', name),
     h('div', { class: 'field' }, 'Copertina', radios('color', COVERS.map((c, i) => ({ value: c, label: `Colore ${i + 1}`, color: c })), init.color)),
-    h('div', { class: 'field' }, 'Sfondo delle pagine', radios('background', BACKGROUNDS, init.background)));
+    h('div', { class: 'field' }, 'Sfondo delle pagine', radios('background', BACKGROUNDS, init.background)),
+    h('label', { class: 'field toggle' }, dark, 'Carta scura'));
   if (!data) return null;
   return {
     title: String(data.get('title')).trim() || init.title,
     color: String(data.get('color') ?? init.color),
     background: (data.get('background') ?? init.background) as Background,
+    dark: data.has('dark'),
   };
 }

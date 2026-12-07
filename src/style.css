@@ -128,6 +128,8 @@ button.icon[aria-pressed='true'] { background: #0a84ff22; color: var(--accent); 
   backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--line);
 }
+.toolbar .side { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 2px; }
+.toolbar .side.end { flex: none; }
 .toolbar .title {
   flex: 1;
   min-width: 0;
@@ -140,33 +142,93 @@ button.icon[aria-pressed='true'] { background: #0a84ff22; color: var(--accent); 
   white-space: nowrap;
   padding: 0 8px;
 }
-.toolbar .group { display: flex; align-items: center; gap: 2px; padding: 0 4px; border-left: 1px solid var(--line); }
-.toolbar .dot { display: block; width: 22px; height: 22px; border-radius: 50%; box-shadow: inset 0 0 0 1px #0003; }
+.toolbar .tools { display: flex; gap: 2px; padding: 0 6px; border-left: 1px solid var(--line); border-right: 1px solid var(--line); }
+.toolbar .tool { width: 50px; min-height: 48px; border-radius: 12px; }
+.toolbar .tool svg { width: 28px; height: 28px; }
 
-.add-page {
-  position: absolute;
-  left: 0;
-  top: 0;
-  background: #ffffffcc;
-  border-style: dashed;
-  color: var(--muted);
-  min-width: 160px;
+/* Penne preferite: un cerchio grande quanto il tratto; l'evidenziatore è un tassello largo. */
+.presets { flex: 1.5 1 0; display: flex; align-items: center; gap: 2px; padding-left: 6px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.preset {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  min-height: 40px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  display: inline-grid;
+  place-items: center;
 }
+.preset .tip { width: var(--s); height: var(--s); border-radius: 50%; background: var(--c); box-shadow: inset 0 0 0 1px #0003; }
+.preset.highlighter .tip { height: 24px; border-radius: 4px; opacity: 0.8; }
+.preset[aria-pressed='true'] { background: #0a84ff1f; box-shadow: inset 0 0 0 2px var(--accent); }
+.presets .add { width: 40px; min-height: 40px; color: var(--muted); }
 
 .popover {
   position: absolute;
+  width: 300px;
+  display: grid;
+  gap: 10px;
   background: var(--surface);
   border-radius: var(--radius);
   box-shadow: 0 6px 24px #00000033;
-  padding: 10px;
+  padding: 12px;
   z-index: 10;
 }
-.palette { display: grid; grid-template-columns: repeat(4, 44px); gap: 8px; }
-.menu { width: 300px; display: grid; gap: 10px; }
-.menu .label { color: var(--muted); font-size: 13px; }
+.popover .label { color: var(--muted); font-size: 13px; }
+.palette { display: grid; grid-template-columns: repeat(4, 44px); gap: 8px 20px; justify-content: center; }
 .pills { display: flex; flex-wrap: wrap; gap: 6px; }
 .pill[aria-pressed='true'] { border-color: var(--accent); color: var(--accent); background: #0a84ff14; }
 .menu-item { text-align: left; }
+.danger-text { color: var(--danger); }
+
+.preview { border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+.preview.dark { background: #2b2b2e; }
+.preview svg { display: block; width: 100%; height: 48px; }
+.more-colors, .toggle { display: flex; align-items: center; gap: 12px; min-height: 44px; }
+.more-colors input {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: none;
+}
+.more-colors input::-webkit-color-swatch-wrapper { padding: 0; }
+.more-colors input::-webkit-color-swatch { border: 1px solid var(--line); border-radius: 50%; }
+.more-colors input::-moz-color-swatch { border: 1px solid var(--line); border-radius: 50%; }
+.size { display: grid; gap: 2px; }
+.size input { width: 100%; height: 36px; accent-color: var(--accent); }
+
+/* Interruttore come quelli di iPadOS. */
+.toggle { justify-content: space-between; flex-direction: row-reverse; }
+.toggle input {
+  appearance: none;
+  -webkit-appearance: none;
+  flex: none;
+  margin: 0;
+  width: 51px;
+  height: 31px;
+  border-radius: 16px;
+  background: #e5e5ea;
+  position: relative;
+  transition: background 0.2s;
+}
+.toggle input::before {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 27px;
+  height: 27px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 2px 4px #0003;
+  transition: transform 0.2s;
+}
+.toggle input:checked { background: #34c759; }
+.toggle input:checked::before { transform: translateX(20px); }
 
 .swatch-btn {
   width: 44px;

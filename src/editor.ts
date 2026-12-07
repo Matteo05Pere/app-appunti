@@ -1,6 +1,6 @@
 import { clamp, fitWidth, pinch, recenter, toPage, type Camera, type XY } from './camera';
 import { Doc } from './doc';
-import { bbox, isScribble, lassoed, layout, pageAt, round, touches, transform, unionBox, type Placed } from './geometry';
+import { bbox, isScribble, lassoed, layout, pageAt, round, scribbled, touches, transform, unionBox, type Placed } from './geometry';
 import { inkColor, strokeOutline } from './ink';
 import { BACKGROUNDS } from './paper';
 import { HANDLE_RADIUS, drawLive, drawPages, resize, selectionBox, type Live } from './render';
@@ -308,7 +308,7 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
     const { q, tool, color, size, points } = g;
     // Scarabocchio sopra dei tratti: li cancella interi, e lo scarabocchio non resta.
     if (isScribble(points)) {
-      const erased = doc.strokesOn(q.page.id).filter((s) => points.some(([x, y]) => touches(s, { x, y }, size / 2)));
+      const erased = doc.strokesOn(q.page.id).filter((s) => scribbled(s, points, size / 2));
       if (erased.length) return commit({ before: erased, after: [] });
     }
     const stroke: Stroke = { id: doc.newStrokeId(), pageId: q.page.id, tool, color, size, points };

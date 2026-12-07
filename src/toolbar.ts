@@ -122,12 +122,8 @@ export class Toolbar {
   private render() {
     this.toolBtns.forEach((b, i) => b.setAttribute('aria-pressed', String(TOOLS[i].tool === this.state.tool)));
     const tool = this.state.tool;
-    if (tool !== 'pen' && tool !== 'highlighter') {
-      this.row.replaceChildren();
-      this.row.hidden = true;
-      return;
-    }
-    this.row.hidden = false;
+    // Con gomma e lazo la fila resta vuota ma tiene il suo posto: gli strumenti non si spostano sotto il dito.
+    if (tool !== 'pen' && tool !== 'highlighter') return this.row.replaceChildren();
     const mine = this.presets.filter((p) => p.tool === tool);
     const active = this.activeOf(tool);
     const add = iconButton(icons.plus, `Nuova ${NAMES[tool].toLowerCase()}`, { class: 'icon add' });
@@ -182,10 +178,9 @@ export class Toolbar {
   /** Pannello della penna attiva: colori rapidi, "Altri colori…" (selettore dell'iPad), spessore con anteprima. */
   private openPanel() {
     const p = this.preset;
-    const anchor = this.row.querySelector<HTMLElement>('[aria-pressed=true]');
-    if (!p || !anchor) return;
+    if (!p) return;
     const r = SIZE_RANGE[p.tool];
-    const preview = h('div', { class: 'preview' });
+    const preview = h('div', { class: this.dark ? 'preview dark' : 'preview' });
     const swatches = PALETTE[p.tool].map(({ color, label }) => {
       const b = h('button', { type: 'button', class: 'swatch-btn', 'aria-label': label });
       b.style.setProperty('--c', inkColor(color, this.dark));
@@ -209,6 +204,8 @@ export class Toolbar {
       this.hooks.changed();
     };
     update({});
+    // Dopo update: la fila è stata ridisegnata, il pulsante da cui misurare è quello nuovo.
+    const anchor = this.row.querySelector<HTMLElement>('[aria-pressed=true]')!;
 
     const remove = h('button', { type: 'button', class: 'menu-item danger-text' }, `Elimina questa ${NAMES[p.tool].toLowerCase()}`);
     remove.disabled = this.presets.filter((q) => q.tool === p.tool).length <= 1;

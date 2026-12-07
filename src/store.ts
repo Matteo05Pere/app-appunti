@@ -96,7 +96,8 @@ export async function loadPresets(db: NotesDB): Promise<Preset[]> {
     const all = await db.presets.orderBy('id').toArray();
     for (const tool of ['pen', 'highlighter'] as const) {
       if (all.some((p) => p.tool === tool)) continue;
-      const seeded = DEFAULT_PRESETS.filter((p) => p.tool === tool).map((p, order) => ({ ...p, id: newId(), order }));
+      const first = Math.max(-1, ...all.map((p) => p.order)) + 1; // in coda, con un ordine che nessun'altra ha
+      const seeded = DEFAULT_PRESETS.filter((p) => p.tool === tool).map((p, i) => ({ ...p, id: newId(), order: first + i }));
       await db.presets.bulkAdd(seeded);
       all.push(...seeded);
     }

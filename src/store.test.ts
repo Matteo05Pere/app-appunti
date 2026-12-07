@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import Dexie from 'dexie';
 import { afterEach, expect, test } from 'vitest';
 import { Doc } from './doc';
-import { A4, NotesDB, ROOT, createNotebook, deleteFolder, deleteNotebook, type Point, type Stroke } from './store';
+import { A4, NotesDB, ROOT, createNotebook, deleteFolder, deleteNotebook, loadPresets, type Point, type Stroke } from './store';
 
 const dbs: NotesDB[] = [];
 let n = 0;
@@ -109,6 +109,77 @@ test('aggiungere una pagina si annulla, e la pagina sparisce anche dal database'
   doc2.undo();
   expect(doc2.pages).toHaveLength(2);
   expect((await reopen(doc2)).pages).toHaveLength(2);
+});
+
+test('il tratto che fa aggiungere la pagina in fondo si annulla insieme alla pagina', async () => {
+  const db = open();
+  const doc = (await Doc.open(db, await notebook(db)))!;
+  const first = doc.pages[0].id;
+  const s: Stroke = { id: doc.newStrokeId(), pageId: first, tool: 'pen', color: '#000', size: 3, points: pts(1) };
+  doc.commit({ before: [], after: [s], pageAdded: { id: 'sotto', notebookId: doc.notebook.id, index: 1, ...A4 } });
+  expect(doc.pages.map((p) => p.id)).toEqual([first, 'sotto']);
+
+  doc.undo(); // un solo annulla toglie tratto e pagina
+  expect(doc.pages.map((p) => p.id)).toEqual([first]);
+  expect(doc.strokesOn(first)).toEqual([]);
+  await doc.saved;
+  expect(await db.pages.get('sotto')).toBeUndefined();
+  expect(await db.strokes.count()).toBe(0);
+
+  doc.redo();
+  const again = await reopen(doc);
+  expect(again.pages.map((p) => p.id)).toEqual([first, 'sotto']);
+  expect(again.strokesOn(first)).toEqual([s]);
+});
+
+test('una pagina inserita a metà resta a metà; eliminarla si annulla con i suoi tratti', async () => {
+  const db = open();
+  const doc = (await Doc.open(db, await notebook(db, [A4, A4])))!;
+  const [a, b] = doc.pages.map((p) => p.id);
+  doc.commit({ before: [], after: [], pageAdded: { id: 'mezzo', notebookId: doc.notebook.id, index: 0.5, ...A4 } });
+  expect(doc.pages.map((p) => p.id)).toEqual([a, 'mezzo', b]);
+  ink(doc, 1, 1);
+  ink(doc, 1, 2);
+
+  const doc2 = await reopen(doc);
+  expect(doc2.pages.map((p) => p.id)).toEqual([a, 'mezzo', b]);
+  const strokes = [...doc2.strokesOn('mezzo')];
+  expect(strokes).toHaveLength(2);
+
+  doc2.commit({ before: [...strokes], after: [], pageRemoved: doc2.pages[1] });
+  expect(doc2.pages.map((p) => p.id)).toEqual([a, b]);
+  await doc2.saved;
+  expect(await doc2.db.pages.get('mezzo')).toBeUndefined();
+  expect(await doc2.db.strokes.where('pageId').equals('mezzo').count()).toBe(0);
+
+  doc2.undo();
+  const doc3 = await reopen(doc2);
+  expect(doc3.pages.map((p) => p.id)).toEqual([a, 'mezzo', b]);
+  expect(doc3.strokesOn('mezzo')).toEqual(strokes);
+});
+
+test('migrazione alla v3: i quaderni restano e le penne preferite si creano una volta sola', async () => {
+  const dbName = name();
+  const v2 = new Dexie(dbName);
+  v2.version(1).stores({ strokes: '++id, pageId' });
+  v2.version(2).stores({ pages: 'id, notebookId', notebooks: 'id', folders: 'id', pdfs: 'id' });
+  await v2.table('notebooks').add({ id: 'n', folderId: ROOT, title: 'Vecchio', color: '#000', background: 'lined', updatedAt: 1 });
+  v2.close();
+
+  const db = open(dbName);
+  const presets = await loadPresets(db);
+  expect(db.verno).toBe(3);
+  expect(await db.notebooks.get('n')).toEqual({ id: 'n', folderId: ROOT, title: 'Vecchio', color: '#000', background: 'lined', updatedAt: 1 });
+  const of = (list: typeof presets, tool: string) => list.filter((p) => p.tool === tool);
+  expect(of(presets, 'pen').map((p) => p.color)).toEqual(['#1c1c1e', '#1f4e9c', '#d93025']);
+  expect(of(presets, 'highlighter').map((p) => p.color)).toEqual(['#ffe94d', '#7ee081', '#ff8fc7']);
+  expect(await loadPresets(db)).toEqual(presets); // la seconda volta non ne aggiunge
+
+  // Senza penne (la barra ne tiene sempre una, ma il database può arrivare così da fuori): tornano quelle di partenza.
+  await db.presets.bulkDelete(of(presets, 'pen').map((p) => p.id));
+  const again = await loadPresets(db);
+  expect(of(again, 'pen').map((p) => p.color)).toEqual(['#1c1c1e', '#1f4e9c', '#d93025']);
+  expect(of(again, 'highlighter')).toEqual(of(presets, 'highlighter'));
 });
 
 test('annulla subito dopo un tratto lo cancella anche dal database', async () => {

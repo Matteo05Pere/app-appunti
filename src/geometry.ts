@@ -70,6 +70,17 @@ export function touches(s: Stroke, p: XY, r: number): boolean {
   return false;
 }
 
+/** Lo scarabocchio passa sopra il tratto? I campioni di un gesto veloce sono lontani: si controlla anche tra uno e l'altro. */
+export function scribbled(s: Stroke, scribble: readonly Point[], r: number): boolean {
+  for (let i = 0; i < scribble.length; i++) {
+    const [x, y] = scribble[i];
+    const [px, py] = scribble[Math.max(0, i - 1)];
+    const n = Math.max(1, Math.ceil(Math.hypot(x - px, y - py) / 2));
+    for (let k = 1; k <= n; k++) if (touches(s, { x: px + ((x - px) * k) / n, y: py + ((y - py) * k) / n }, r)) return true;
+  }
+  return false;
+}
+
 /** Sposta di (dx, dy) e scala di k attorno a `origin`; lo spessore scala con il tratto. */
 export function transform(s: Stroke, dx: number, dy: number, k: number, origin: XY): Stroke {
   const pt = ([x, y, p]: Point): Point =>

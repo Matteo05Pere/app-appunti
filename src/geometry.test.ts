@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { PAGE_GAP, inPolygon, isScribble, lassoed, layout, pageAt, touches, transform } from './geometry';
+import { PAGE_GAP, inPolygon, isScribble, lassoed, layout, pageAt, scribbled, touches, transform } from './geometry';
 import type { PageRec, Stroke } from './store';
 
 const page = (id: string, w: number, h: number): PageRec => ({ id, notebookId: 'n', index: 0, w, h });
@@ -72,4 +72,10 @@ test('scarabocchio: cerchiare una parola, scrivere, tirare una riga no', () => {
   expect(isScribble(sample((u) => [100 + u * 200, 100 + u * 5]))).toBe(false); // riga
   // "mmmm" in corsivo: va sempre avanti, torna indietro solo di poco
   expect(isScribble(sample((u) => [100 + u * 200 - Math.sin(u * 8 * Math.PI) * 6, 100 + Math.abs(Math.sin(u * 8 * Math.PI)) * -20]))).toBe(false);
+});
+
+test('scarabocchio veloce: tocca il tratto anche se nessun campione ci cade sopra', () => {
+  const thin = stroke([[50, 0], [50, 100]], 1);
+  expect(scribbled(thin, [[0, 50, 0.5], [100, 50, 0.5]], 0.5)).toBe(true); // passa in mezzo a due campioni lontani
+  expect(scribbled(thin, [[0, 150, 0.5], [100, 150, 0.5]], 0.5)).toBe(false);
 });

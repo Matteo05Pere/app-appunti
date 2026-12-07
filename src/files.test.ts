@@ -5,7 +5,7 @@ import { afterEach, expect, test } from 'vitest';
 import { makeBackup, restoreBackup } from './backup';
 import { Doc } from './doc';
 import { exportPdf } from './export-pdf';
-import { A4, NotesDB, ROOT, createNotebook, type Stroke } from './store';
+import { A4, NotesDB, ROOT, createNotebook, loadPresets, type Stroke } from './store';
 
 const dbs: NotesDB[] = [];
 let n = 0;
@@ -43,6 +43,15 @@ test('export PDF: una pagina per pagina, con le misure giuste (anche da slide vu
   expect(pdf.getTitle()).toBe('Lezione 1');
 });
 
+test('export PDF: l\'ultima pagina vuota (quella che si aggiunge da sola) non si esporta', async () => {
+  const db = open();
+  const doc = (await Doc.open(db, await createNotebook(db, { title: 'x', color: '#000', background: 'grid', folderId: ROOT }, [A4, A4])))!;
+  const pages = async () => (await PDFDocument.load(await (await exportPdf(doc)).arrayBuffer())).getPageCount();
+  expect(await pages()).toBe(1);
+  doc.commit({ before: [], after: [{ id: doc.newStrokeId(), pageId: doc.pages[1].id, tool: 'pen', color: '#000', size: 3, points: [[10, 10, 0.5]] }] });
+  expect(await pages()).toBe(2);
+});
+
 test('backup e ripristino: tutto torna uguale, PDF compresi', async () => {
   const a = open();
   const doc = await sample(a);
@@ -59,6 +68,29 @@ test('backup e ripristino: tutto torna uguale, PDF compresi', async () => {
   expect(new Uint8Array(pdf.data)).toEqual(new Uint8Array((await a.pdfs.get('slide'))!.data));
   const again = (await Doc.open(b, doc.notebook.id))!;
   expect(again.pages).toHaveLength(3);
+});
+
+test('il backup porta penne preferite e carta scura; uno della versione 2 si ripristina tenendo le penne che ci sono', async () => {
+  const a = open();
+  await sample(a);
+  await a.notebooks.toCollection().modify({ dark: true });
+  await loadPresets(a);
+  const zip = await makeBackup(a);
+
+  const b = open();
+  await loadPresets(b); // altre penne, da sostituire
+  await restoreBackup(b, zip);
+  expect(await b.presets.toArray()).toEqual(await a.presets.toArray());
+  expect((await b.notebooks.toArray()).map((n) => n.dark)).toEqual([true]);
+
+  const old = {
+    format: 'appunti-backup', version: 2, createdAt: '', folders: [], strokes: [],
+    notebooks: [{ id: 'n', title: 'vecchio', folderId: ROOT, color: '#000', background: 'blank', updatedAt: 0 }],
+    pages: [{ id: 'p', notebookId: 'n', index: 0, ...A4 }],
+  };
+  expect(await restoreBackup(b, new Blob([zipSync({ 'appunti.json': strToU8(JSON.stringify(old)) })]))).toBe(1);
+  expect(await b.notebooks.toArray()).toEqual(old.notebooks);
+  expect(await b.presets.toArray()).toEqual(await a.presets.toArray());
 });
 
 test('un file sbagliato non tocca niente', async () => {
