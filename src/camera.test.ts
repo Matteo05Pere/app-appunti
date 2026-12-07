@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { fit, pinch, toPage, type Camera } from './camera';
+import { fit, pinch, recenter, toPage, type Camera } from './camera';
 
 const toScreen = (c: Camera, p: { x: number; y: number }) => ({ x: p.x * c.scale + c.x, y: p.y * c.scale + c.y });
 
@@ -32,4 +32,12 @@ test('lo zoom resta nei limiti e due dita sovrapposte non rompono la camera', ()
   const c: Camera = { x: 0, y: 0, scale: 1 };
   expect(pinch(c, { x: 0, y: 0 }, { x: 1, y: 0 }, { x: 0, y: 0 }, { x: 1000, y: 0 }).scale).toBe(8);
   expect(pinch(c, { x: 0, y: 0 }, { x: 0, y: 0 }, { x: 5, y: 5 }, { x: 5, y: 5 }).scale).toBe(1);
+});
+
+test('ruotando lo schermo il punto al centro resta al centro', () => {
+  const c: Camera = { x: 40, y: -100, scale: 1.7 };
+  const middle = toPage(c, { x: 384, y: 512 });
+  const p = toScreen(recenter(c, 768, 1024, 1024, 768), middle);
+  expect(p.x).toBeCloseTo(512);
+  expect(p.y).toBeCloseTo(384);
 });

@@ -1,5 +1,5 @@
 import './style.css';
-import { fit, pinch, toPage, type Camera, type XY } from './camera';
+import { fit, pinch, recenter, toPage, type Camera, type XY } from './camera';
 import { A4, drawLive, drawPage, drawStroke, resize } from './render';
 import { NotesDB, Page, type Point } from './store';
 
@@ -13,13 +13,17 @@ const errorBox = document.querySelector<HTMLElement>('#error')!;
 const pageCtx = pageCanvas.getContext('2d')!;
 const liveCtx = liveCanvas.getContext('2d', { desynchronized: true })!;
 
-const page = new Page(new NotesDB(), 'pagina-1', (e) => {
+function showError(what: string, e: unknown) {
   console.error(e);
   errorBox.hidden = false;
-  errorBox.textContent = `Salvataggio non riuscito: ${e instanceof Error ? e.message : e}`;
-});
+  errorBox.textContent = `${what}: ${e instanceof Error ? e.message : e}`;
+}
+
+const page = new Page(new NotesDB(), 'pagina-1', (e) => showError('Salvataggio non riuscito', e));
+let loaded = false; // finché la pagina non è caricata la penna non scrive: load() sostituirebbe i tratti nuovi
 
 let cam: Camera = fit(A4.w, A4.h, innerWidth, innerHeight);
+let viewport = { w: innerWidth, h: innerHeight };
 let current: { pointerId: number; points: Point[] } | null = null;
 const fingers = new Map<number, XY>();
 
@@ -41,6 +45,8 @@ function refreshButtons() {
 }
 
 function onResize() {
+  cam = recenter(cam, viewport.w, viewport.h, innerWidth, innerHeight); // rotazione: resta al centro ciò che era al centro
+  viewport = { w: innerWidth, h: innerHeight };
   resize(pageCtx);
   resize(liveCtx);
   schedule(true);
@@ -66,7 +72,8 @@ liveCanvas.addEventListener('pointerdown', (e) => {
     return;
   }
   // Disegnano la Pencil e il mouse (prove dal portatile); il dito mai, così il palmo non lascia segni.
-  if (current || e.button !== 0) return;
+  if (!loaded || e.button !== 0) return;
+  endStroke(); // un tratto rimasto aperto non deve bloccare la penna
   liveCanvas.setPointerCapture(e.pointerId);
   current = { pointerId: e.pointerId, points: [pagePoint(e)] };
   schedule();
@@ -77,7 +84,7 @@ liveCanvas.addEventListener('pointermove', (e) => {
     if (!fingers.has(e.pointerId)) return;
     const before = [...fingers.values()].slice(0, 2);
     fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (fingers.size !== 2) return;
+    if (fingers.size !== 2 || current) return; // mentre la Pencil scrive, palmo e dita non spostano la pagina
     const [a1, b1] = [...fingers.values()];
     cam = pinch(cam, before[0], before[1], a1, b1);
     schedule(true);
@@ -91,8 +98,15 @@ liveCanvas.addEventListener('pointermove', (e) => {
 });
 
 const onUp = (e: PointerEvent) => {
-  if (e.pointerType === 'touch') fingers.delete(e.pointerId);
-  else if (current?.pointerId === e.pointerId) endStroke(); // anche su pointercancel (es. Scribble): l'inchiostro già scritto resta
+  if (e.pointerType === 'touch') return fingers.delete(e.pointerId);
+  if (current?.pointerId !== e.pointerId) return;
+  if (e.type === 'pointerup') {
+    // L'ultimo campione: su pointerup la pressione vale 0, quindi si tiene quella del punto prima.
+    const [x, y] = pagePoint(e);
+    const last = current.points.at(-1)!;
+    if (x !== last[0] || y !== last[1]) current.points.push([x, y, last[2]]);
+  }
+  endStroke(); // anche su pointercancel (es. Scribble): l'inchiostro già scritto resta
 };
 liveCanvas.addEventListener('pointerup', onUp);
 liveCanvas.addEventListener('pointercancel', onUp);
@@ -108,6 +122,12 @@ redoBtn.addEventListener('click', () => { page.redo(); refreshButtons(); schedul
 addEventListener('resize', onResize);
 
 navigator.storage?.persist?.();
-await page.load();
 onResize();
+try {
+  await page.load();
+  loaded = true;
+} catch (e) {
+  showError('Impossibile aprire gli appunti salvati', e);
+}
+schedule(true);
 refreshButtons();

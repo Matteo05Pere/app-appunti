@@ -22,3 +22,7 @@ export function pinch(c: Camera, a0: XY, b0: XY, a1: XY, b1: XY): Camera {
   const m1 = { x: (a1.x + b1.x) / 2, y: (a1.y + b1.y) / 2 };
   return { scale, x: m1.x - p.x * scale, y: m1.y - p.y * scale };
 }
+
+/** Lo schermo cambia misura (rotazione, Split View): il punto che era al centro resta al centro, zoom invariato. */
+export const recenter = (c: Camera, oldW: number, oldH: number, newW: number, newH: number): Camera =>
+  ({ ...c, x: c.x + (newW - oldW) / 2, y: c.y + (newH - oldH) / 2 });

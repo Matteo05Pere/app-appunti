@@ -10,7 +10,8 @@ Specifica e fasi: SPEC.md
 
 # Regole
 - TypeScript strict. Il disegno è Canvas 2D puro, fuori dal framework UI.
-- Disegna solo pointerType "pen"; il dito sposta e zooma.
+- Disegnano solo pointerType "pen" e "mouse" (il mouse serve alle prove dal portatile);
+  il dito non disegna mai: due dita spostano e zoomano, e non mentre la Pencil scrive.
 - Ogni cambio al formato dati: nuova versione dello schema Dexie + migrazione + test.
 
 # Attenzione
