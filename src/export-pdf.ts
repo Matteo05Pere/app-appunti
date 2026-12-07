@@ -1,5 +1,6 @@
 import { PDFDocument, rgb } from 'pdf-lib';
 import type { Doc } from './doc';
+import type { PageRec } from './store';
 import { HIGHLIGHTER_ALPHA, paintOrder, strokeOutline, svgPath } from './ink';
 import { PAPER_DOT, PAPER_LINE, paper } from './paper';
 
@@ -9,7 +10,7 @@ const color = (hex: string) => {
 };
 
 /** Il quaderno in PDF vettoriale: sfondo (o la pagina del PDF originale) e sopra i tratti. */
-export async function exportPdf(doc: Doc): Promise<Blob> {
+export async function exportPdf(doc: Doc, pagePng?: (page: PageRec) => Promise<Uint8Array>): Promise<Blob> {
   const out = await PDFDocument.create();
   out.setTitle(doc.notebook.title);
   out.setCreator('Appunti');
@@ -27,12 +28,20 @@ export async function exportPdf(doc: Doc): Promise<Blob> {
           return PDFDocument.load(f.data, { ignoreEncryption: true });
         }));
       }
-      // Si copia la pagina originale intera: testo selezionabile e link restano.
-      [p] = await out.copyPages((await sources.get(fileId))!, [page.pdf.page - 1]);
-      out.addPage(p);
-      // shortcut: le pagine PDF ruotate (/Rotate) hanno i tratti nel verso sbagliato; le slide normali non lo sono.
-      const crop = p.getCropBox();
-      origin = { x: crop.x, y: crop.y + crop.height };
+      const src = (await sources.get(fileId))!;
+      if (src.isEncrypted && pagePng) {
+        // PDF protetto: pdf-lib ne copierebbe i dati cifrati (pagina rovinata). Si mette l'immagine della pagina.
+        p = out.addPage([page.w, page.h]);
+        p.drawImage(await out.embedPng(await pagePng(page)), { x: 0, y: 0, width: page.w, height: page.h });
+      } else {
+        // Si copia la pagina originale intera: testo selezionabile e link restano.
+        // pdf-lib racchiude il contenuto originale tra q/Q, quindi le sue trasformazioni non toccano i tratti.
+        [p] = await out.copyPages(src, [page.pdf.page - 1]);
+        out.addPage(p);
+        // shortcut: le pagine PDF ruotate (/Rotate) hanno i tratti nel verso sbagliato; le slide normali non lo sono.
+        const crop = p.getCropBox();
+        origin = { x: crop.x, y: crop.y + crop.height };
+      }
     } else {
       p = out.addPage([page.w, page.h]);
       const { lines, dots } = paper(doc.notebook.background, page.w, page.h);

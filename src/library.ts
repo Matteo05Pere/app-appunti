@@ -1,4 +1,5 @@
 import { COVERS, ROOT, createNotebook, deleteFolder, deleteNotebook, newId, type Background, type Notebook, type NotesDB } from './store';
+import { BACKGROUNDS } from './paper';
 import { askChoice, askConfirm, askForm, askText, h, iconButton, icons, radios } from './ui';
 
 export interface LibraryHost {
@@ -9,10 +10,6 @@ export interface LibraryHost {
   restore(file: File): void;
 }
 
-const BACKGROUNDS: { value: Background; label: string }[] = [
-  { value: 'blank', label: 'Bianco' }, { value: 'lined', label: 'Righe' },
-  { value: 'grid', label: 'Quadretti' }, { value: 'dotted', label: 'Puntini' },
-];
 
 const dateFmt = new Intl.DateTimeFormat('it', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
@@ -113,6 +110,7 @@ async function notebookMenu(db: NotesDB, n: Notebook, folders: { id: string; nam
     if (fields) await db.notebooks.update(n.id, fields);
   } else if (choice === 'move') {
     const to = await askChoice('Sposta in…', [
+      // 'root' e non ROOT (''): il valore vuoto vuol dire "annullato".
       ...(n.folderId !== ROOT ? [{ value: 'root', label: 'Fuori dalle cartelle' }] : []),
       ...folders.filter((f) => f.id !== n.folderId).map((f) => ({ value: f.id, label: f.name })),
     ]);

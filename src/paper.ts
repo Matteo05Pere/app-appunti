@@ -1,5 +1,10 @@
 import type { Background } from './store';
 
+export const BACKGROUNDS: { value: Background; label: string }[] = [
+  { value: 'blank', label: 'Bianco' }, { value: 'lined', label: 'Righe' },
+  { value: 'grid', label: 'Quadretti' }, { value: 'dotted', label: 'Puntini' },
+];
+
 const MM = 72 / 25.4;
 export const PAPER_LINE = '#c5d8ec';
 export const PAPER_DOT = '#9fb2c6';

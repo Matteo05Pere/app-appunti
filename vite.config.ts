@@ -6,8 +6,9 @@ export default defineConfig(({ command, isPreview }) => ({
   base: command === 'build' || isPreview ? '/app-appunti/' : '/',
   plugins: [
     VitePWA({
-      // La nuova versione si attiva alla riapertura: mai un ricaricamento mentre si scrive.
-      registerType: 'autoUpdate',
+      // 'prompt' (senza chiedere niente): la versione nuova aspetta che l'app sia chiusa del tutto.
+      // Con 'autoUpdate' sostituirebbe subito la cache e l'app aperta perderebbe i pezzi caricati dopo (PDF, backup).
+      registerType: 'prompt',
       includeAssets: ['icon.svg', 'icon-180.png'],
       workbox: {
         // Anche il worker di pdf.js (.mjs), così import e sfondi PDF funzionano offline.

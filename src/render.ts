@@ -150,7 +150,7 @@ export function drawLive(ctx: CanvasRenderingContext2D, cam: Camera, live: Live)
 
 /** Raggio sullo schermo della maniglia per ridimensionare la selezione. */
 export const HANDLE_RADIUS = 9;
-export const SELECTION_PAD = 6;
+const SELECTION_PAD = 6;
 
 /** Rettangolo della selezione in coordinate della pagina, già spostato e scalato. */
 export function selectionBox(sel: { box: Box; dx: number; dy: number; k: number }): Box {

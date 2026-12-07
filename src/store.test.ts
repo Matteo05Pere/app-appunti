@@ -142,6 +142,17 @@ test('i quaderni non si mescolano e gli id dei tratti non si ripetono', async ()
   expect(pointsOf((await Doc.open(db, a.notebook.id))!)).toEqual([pts(1)]);
 });
 
+test('un quaderno aperto mentre l\'altro sta ancora salvando non riusa gli stessi id', async () => {
+  const db = open();
+  const a = (await Doc.open(db, await notebook(db)))!;
+  const first = ink(a, 0, 1); // non ancora scritto nel database
+  const b = (await Doc.open(db, await notebook(db)))!;
+  const second = ink(b, 0, 2);
+  expect(second.id).not.toBe(first.id);
+  await Promise.all([a.saved, b.saved]);
+  expect(await db.strokes.count()).toBe(2);
+});
+
 test('sfondo e titolo si salvano', async () => {
   const db = open();
   const doc = (await Doc.open(db, await notebook(db)))!;

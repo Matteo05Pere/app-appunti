@@ -1,7 +1,7 @@
 import './style.css';
 import { openEditor } from './editor';
 import { openLibrary } from './library';
-import { importPdf, pdfImage } from './pdf';
+import { importPdf, pagePng, pdfImage, releasePdfs } from './pdf';
 import { NotesDB, ROOT } from './store';
 import { askConfirm, busy, offerFile } from './ui';
 
@@ -42,7 +42,7 @@ async function route() {
         exportPdf: (doc) => task('Preparo il PDF…', 'Esportazione non riuscita', async () => {
           await doc.saved;
           const { exportPdf } = await import('./export-pdf');
-          const blob = await exportPdf(doc);
+          const blob = await exportPdf(doc, (page) => pagePng(db, page));
           await offerFile(blob, `${doc.notebook.title.replace(/[\\/:*?"<>|]/g, '-')}.pdf`, 'PDF pronto');
         }),
       })
@@ -69,7 +69,7 @@ async function route() {
       });
     if (id !== routeId) return opened?.(); // nel frattempo è stata aperta un'altra schermata
     if (kind === 'n' && !opened) return go('#/'); // quaderno inesistente (eliminato, link vecchio)
-    close = opened ?? undefined;
+    close = opened && kind === 'n' ? () => { opened(); releasePdfs(); } : opened ?? undefined;
   } catch (e) {
     showError('Impossibile aprire gli appunti salvati', e);
   }

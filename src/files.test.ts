@@ -79,3 +79,10 @@ test('un file sbagliato non tocca niente', async () => {
 
   expect((await db.notebooks.toArray()).map((n) => n.id)).toEqual([id]);
 });
+
+test('il backup si rifiuta subito se un dato è rovinato, invece di produrre un file che non si potrà ripristinare', async () => {
+  const db = open();
+  const doc = await sample(db);
+  await db.strokes.add({ id: 999, pageId: doc.pages[0].id, tool: 'eraser', points: [[1, 1, 0.5]] } as unknown as Stroke);
+  await expect(makeBackup(db)).rejects.toThrow(/tratto incompleto/);
+});

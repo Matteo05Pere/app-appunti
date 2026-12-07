@@ -2,12 +2,13 @@ import { clamp, fitWidth, pinch, recenter, toPage, type Camera, type XY } from '
 import { Doc } from './doc';
 import { bbox, lassoed, layout, pageAt, round, touches, transform, unionBox, type Placed } from './geometry';
 import { strokeOutline } from './ink';
+import { BACKGROUNDS } from './paper';
 import { HANDLE_RADIUS, drawLive, drawPages, resize, selectionBox, type Live } from './render';
-import { newId, type Background, type NotesDB, type PageRec, type Point, type Stroke } from './store';
+import { newId, type NotesDB, type PageRec, type Point, type Stroke, type Tool } from './store';
 import { askText, h, iconButton, icons, prefs } from './ui';
 
 type ToolName = 'pen' | 'highlighter' | 'eraser' | 'lasso';
-type InkTool = 'pen' | 'highlighter';
+type InkTool = Tool;
 
 const PALETTE: Record<InkTool, { color: string; label: string }[]> = {
   pen: [
@@ -25,10 +26,6 @@ const TOOLS: { tool: ToolName; label: string }[] = [
   { tool: 'pen', label: 'Penna' }, { tool: 'highlighter', label: 'Evidenziatore' },
   { tool: 'eraser', label: 'Gomma' }, { tool: 'lasso', label: 'Lazo' },
 ];
-const BACKGROUNDS: { value: Background; label: string }[] = [
-  { value: 'blank', label: 'Bianco' }, { value: 'lined', label: 'Righe' },
-  { value: 'grid', label: 'Quadretti' }, { value: 'dotted', label: 'Puntini' },
-];
 const ERASER_PX = 12;
 
 interface Settings { tool: ToolName; pen: { color: string; size: number }; highlighter: { color: string; size: number } }
@@ -43,7 +40,7 @@ export interface EditorHost {
 }
 
 type Gesture =
-  | { kind: 'ink'; id: number; q: Placed; points: Point[] }
+  | { kind: 'ink'; id: number; q: Placed; points: Point[]; tool: InkTool; color: string; size: number }
   | { kind: 'erase'; id: number; erased: Stroke[]; at: XY }
   | { kind: 'lasso'; id: number; q: Placed; poly: XY[] }
   | { kind: 'drag'; id: number; mode: 'move' | 'scale'; from: XY; base: { dx: number; dy: number; k: number } };
@@ -103,14 +100,18 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
   const menu = h('div', { class: 'popover menu', hidden: '' },
     h('div', { class: 'label' }, 'Sfondo delle pagine'), h('div', { class: 'pills' }, ...bgBtns.map(([, b]) => b)), exportBtn);
 
-  const selColors = PALETTE.pen.map(({ color, label }) => {
-    const b = h('button', { type: 'button', class: 'swatch-btn', 'aria-label': label });
-    b.style.setProperty('--c', color);
-    b.addEventListener('click', () => recolorSelection(color));
-    return b;
-  });
   const selDelete = iconButton(icons.trash, 'Elimina selezione');
-  const selbar = h('div', { class: 'selbar', hidden: '' }, ...selColors, selDelete);
+  const selbar = h('div', { class: 'selbar', hidden: '' });
+  /** Selezione di soli evidenziatori: colori dell'evidenziatore; altrimenti quelli della penna, che cambiano solo i tratti a penna. */
+  function fillSelbar(strokes: Stroke[]) {
+    const tool: InkTool = strokes.every((s) => s.tool === 'highlighter') ? 'highlighter' : 'pen';
+    selbar.replaceChildren(...PALETTE[tool].map(({ color, label }) => {
+      const b = h('button', { type: 'button', class: 'swatch-btn', 'aria-label': label });
+      b.style.setProperty('--c', color);
+      b.addEventListener('click', () => recolorSelection(color, tool));
+      return b;
+    }), selDelete);
+  }
 
   const editor = h('div', { class: 'editor' }, pageCanvas, liveCanvas, addPageBtn, selbar, toolbar, palette, menu);
   root.replaceChildren(editor);
@@ -161,7 +162,7 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
       addPageBtn.style.transform = `translate(${cam.x + (lay.w / 2) * cam.scale}px, ${cam.y + below * cam.scale}px) translateX(-50%)`;
     }
     drawLive(liveCtx, cam, {
-      ink: gesture?.kind === 'ink' ? { q: gesture.q, ...settings[settings.tool as InkTool], tool: settings.tool as InkTool, points: gesture.points } : undefined,
+      ink: gesture?.kind === 'ink' ? gesture : undefined,
       lasso: gesture?.kind === 'lasso' ? gesture : undefined,
       selection: selection ?? undefined,
       eraser: gesture?.kind === 'erase' ? { at: gesture.at, r: ERASER_PX } : undefined,
@@ -251,12 +252,13 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
     hidden.clear();
     if (!strokes.length) return clearSelection();
     selection = { q, strokes, box: unionBox(strokes.map((s) => bbox(strokeOutline(s)))), dx: 0, dy: 0, k: 1 };
+    fillSelbar(strokes);
     for (const s of strokes) hidden.add(s.id);
     schedule(true);
   }
-  function recolorSelection(color: string) {
+  function recolorSelection(color: string, tool: InkTool) {
     if (!selection) return;
-    const after = selection.strokes.map((s) => ({ ...s, color }));
+    const after = selection.strokes.map((s) => (s.tool === tool ? { ...s, color } : s));
     commit({ before: selection.strokes, after });
     select(selection.q, after);
   }
@@ -282,7 +284,8 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
       const q = pageAt(lay.placed, p);
       if (!q) return;
       clearSelection();
-      gesture = { kind: 'ink', id, q, points: [pointOf(e, q)] };
+      // Strumento, colore e spessore si fissano adesso: se durante il tratto si tocca la barra, il tratto non cambia.
+      gesture = { kind: 'ink', id, q, points: [pointOf(e, q)], tool: settings.tool, ...settings[settings.tool] };
     } else if (settings.tool === 'eraser') {
       gesture = { kind: 'erase', id, erased: [], at: { x: e.clientX, y: e.clientY } };
       erase(e);
@@ -357,8 +360,8 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
         const last = g.points.at(-1)!;
         if (x !== last[0] || y !== last[1]) g.points.push([x, y, last[2]]);
       }
-      const tool = settings.tool as InkTool;
-      commit({ before: [], after: [{ id: doc!.newStrokeId(), pageId: g.q.page.id, tool, ...settings[tool], points: g.points }] });
+      const { tool, color, size, points } = g;
+      commit({ before: [], after: [{ id: doc!.newStrokeId(), pageId: g.q.page.id, tool, color, size, points }] });
     } else if (g.kind === 'erase') {
       hidden.clear();
       if (g.erased.length) commit({ before: g.erased, after: [] });
@@ -403,7 +406,7 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
       return;
     }
     // Disegnano la Pencil e il mouse (prove dal portatile); il dito mai, così il palmo non lascia segni.
-    if (!loaded || e.button !== 0) return;
+    if (!loaded || e.button !== 0 || (e.pointerType !== 'pen' && e.pointerType !== 'mouse')) return;
     endGesture(); // un gesto rimasto aperto non deve bloccare la penna
     startGesture(e);
   });

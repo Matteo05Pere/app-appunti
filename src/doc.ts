@@ -7,6 +7,10 @@ import type { Background, Notebook, NotesDB, PageRec, Stroke } from './store';
  */
 export interface Op { before: Stroke[]; after: Stroke[]; page?: PageRec }
 
+// Contatore unico per tutta l'app: il quaderno appena chiuso può avere tratti non ancora scritti,
+// e lastKey() non li vede. Così un quaderno aperto subito dopo non riusa i loro id.
+let nextStrokeId = 1;
+
 /** Un quaderno aperto: pagine e tratti in memoria, ogni modifica scritta subito su IndexedDB. */
 export class Doc {
   readonly db: NotesDB;
@@ -18,14 +22,12 @@ export class Doc {
   saved: Promise<void> = Promise.resolve();
   private done: Op[] = [];
   private undone: Op[] = [];
-  private nextId: number;
   private onError: (e: unknown) => void;
 
-  private constructor(db: NotesDB, notebook: Notebook, pages: PageRec[], strokes: Stroke[], nextId: number, onError: (e: unknown) => void) {
+  private constructor(db: NotesDB, notebook: Notebook, pages: PageRec[], strokes: Stroke[], onError: (e: unknown) => void) {
     this.db = db;
     this.notebook = notebook;
     this.pages = pages;
-    this.nextId = nextId;
     this.onError = onError;
     for (const p of pages) this.strokes.set(p.id, []);
     for (const s of strokes) this.strokes.get(s.pageId)?.push(s);
@@ -39,7 +41,8 @@ export class Doc {
       const pages = await db.pages.where('notebookId').equals(notebookId).sortBy('index');
       const strokes = await db.strokes.where('pageId').anyOf(pages.map((p) => p.id)).sortBy('id');
       const lastId = (await db.strokes.orderBy('id').lastKey()) as number | undefined;
-      return new Doc(db, notebook, pages, strokes, (lastId ?? 0) + 1, onError);
+      nextStrokeId = Math.max(nextStrokeId, (lastId ?? 0) + 1);
+      return new Doc(db, notebook, pages, strokes, onError);
     });
   }
 
@@ -47,7 +50,7 @@ export class Doc {
   get canRedo() { return this.undone.length > 0; }
 
   /** Id per un tratto nuovo: crescente, così i tratti nuovi finiscono sopra. */
-  newStrokeId() { return this.nextId++; }
+  newStrokeId() { return nextStrokeId++; }
 
   commit(op: Op) {
     this.apply(op, true);
