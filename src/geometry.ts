@@ -79,3 +79,65 @@ export function transform(s: Stroke, dx: number, dy: number, k: number, origin: 
 
 /** Due decimali di punto (meno di un centesimo di mm): dati più piccoli, nessuna differenza visibile. */
 export const round = (v: number) => Math.round(v * 100) / 100;
+
+const dist = (a: Point, b: Point) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+
+/**
+ * Scarabocchio per cancellare: almeno 4 inversioni avanti e indietro, con passate quasi dritte.
+ * Un cerchio (o un'ellisse) ripassato attorno a una parola non lo è: gira sempre dallo stesso lato,
+ * mentre nello zig-zag le curve a destra e a sinistra si compensano.
+ */
+export function isScribble(points: readonly Point[]): boolean {
+  const n = points.length;
+  if (n < 8) return false;
+  // Asse principale del movimento (componenti principali): lungo questo si conta l'avanti e indietro.
+  let mx = 0, my = 0;
+  for (const [x, y] of points) { mx += x; my += y; }
+  mx /= n; my /= n;
+  let sxx = 0, syy = 0, sxy = 0;
+  for (const [x, y] of points) { sxx += (x - mx) ** 2; syy += (y - my) ** 2; sxy += (x - mx) * (y - my); }
+  const th = Math.atan2(2 * sxy, sxx - syy) / 2;
+  const t = points.map(([x, y]) => (x - mx) * Math.cos(th) + (y - my) * Math.sin(th));
+  let lo = Infinity, hi = -Infinity;
+  for (const v of t) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+  if (hi - lo < 6) return false;
+
+  // Inversioni con isteresi: contano solo i ritorni di almeno un terzo dell'ampiezza.
+  const amp = 0.35 * (hi - lo);
+  const knots = [0];
+  let dir = 0, ext = 0;
+  for (let i = 1; i < n; i++) {
+    if (dir === 0) {
+      if (Math.abs(t[i] - t[0]) >= amp) { dir = Math.sign(t[i] - t[0]); ext = i; }
+    } else if ((t[i] - t[ext]) * dir > 0) {
+      ext = i;
+    } else if ((t[ext] - t[i]) * dir >= amp) {
+      knots.push(ext);
+      dir = -dir;
+      ext = i;
+    }
+  }
+  knots.push(n - 1);
+  if (knots.length < 6) return false;
+
+  // Le passate interne (non la prima e l'ultima, spesso a metà) devono essere quasi dritte.
+  let straight = 0;
+  for (let k = 1; k < knots.length - 2; k++) {
+    let len = 0;
+    for (let i = knots[k] + 1; i <= knots[k + 1]; i++) len += dist(points[i - 1], points[i]);
+    if (dist(points[knots[k]], points[knots[k + 1]]) >= 0.75 * len) straight++;
+  }
+  if (straight < 0.75 * (knots.length - 3)) return false;
+
+  let turning = 0;
+  let prev: [number, number] | null = null;
+  let last = points[0];
+  for (const p of points) {
+    const dx = p[0] - last[0], dy = p[1] - last[1];
+    if (Math.hypot(dx, dy) < 1.5) continue;
+    if (prev) turning += Math.atan2(prev[0] * dy - prev[1] * dx, prev[0] * dx + prev[1] * dy);
+    prev = [dx, dy];
+    last = p;
+  }
+  return Math.abs(turning) < (300 * Math.PI) / 180;
+}

@@ -10,6 +10,7 @@ export const icons = {
   redo: svg('<path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 000 12h3"/>'),
   more: svg('<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>'),
   folder: svg('<path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/>'),
+  plus: svg('<path d="M12 5v14M5 12h14"/>'),
   trash: svg('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>'),
 };
 
@@ -122,3 +123,44 @@ export const prefs = {
     try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* solo una comodità */ }
   },
 };
+
+let closeCurrent: (() => void) | undefined;
+
+/** Pannello sotto `anchor`; si chiude toccando fuori, con Esc, o aprendone un altro. Restituisce la chiusura. */
+export function openPopover(anchor: HTMLElement, ...content: Node[]): () => void {
+  closeCurrent?.();
+  const pop = h('div', { class: 'popover', role: 'dialog' }, ...content);
+  document.body.append(pop);
+  const r = anchor.getBoundingClientRect();
+  pop.style.top = `${r.bottom + 8}px`;
+  pop.style.left = `${Math.max(8, Math.min(r.left + r.width / 2 - pop.offsetWidth / 2, innerWidth - pop.offsetWidth - 8))}px`;
+  const outside = (e: Event) => { if (!pop.contains(e.target as Node) && !anchor.contains(e.target as Node)) close(); };
+  const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
+  // Al prossimo giro: il tocco che ha aperto il pannello non deve anche chiuderlo.
+  setTimeout(() => { document.addEventListener('pointerdown', outside, true); document.addEventListener('keydown', esc); });
+  function close() {
+    pop.remove();
+    document.removeEventListener('pointerdown', outside, true);
+    document.removeEventListener('keydown', esc);
+    if (closeCurrent === close) closeCurrent = undefined;
+  }
+  closeCurrent = close;
+  return close;
+}
+export const closePopover = () => closeCurrent?.();
+
+/** Pressione lunga (mezzo secondo fermi): chiama fn e annulla il click che seguirebbe. */
+export function onLongPress(el: HTMLElement, fn: () => void) {
+  let timer = 0;
+  let fired = false;
+  let start = { x: 0, y: 0 };
+  el.addEventListener('pointerdown', (e) => {
+    fired = false;
+    start = { x: e.clientX, y: e.clientY };
+    timer = window.setTimeout(() => { fired = true; fn(); }, 500);
+  });
+  el.addEventListener('pointermove', (e) => { if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 10) clearTimeout(timer); });
+  for (const type of ['pointerup', 'pointercancel', 'pointerleave'] as const) el.addEventListener(type, () => clearTimeout(timer));
+  el.addEventListener('click', (e) => { if (fired) { e.stopImmediatePropagation(); e.preventDefault(); } }, true);
+  el.addEventListener('contextmenu', (e) => e.preventDefault());
+}

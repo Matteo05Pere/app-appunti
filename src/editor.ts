@@ -1,35 +1,17 @@
 import { clamp, fitWidth, pinch, recenter, toPage, type Camera, type XY } from './camera';
 import { Doc } from './doc';
-import { bbox, lassoed, layout, pageAt, round, touches, transform, unionBox, type Placed } from './geometry';
-import { strokeOutline } from './ink';
+import { bbox, isScribble, lassoed, layout, pageAt, round, touches, transform, unionBox, type Placed } from './geometry';
+import { inkColor, strokeOutline } from './ink';
 import { BACKGROUNDS } from './paper';
 import { HANDLE_RADIUS, drawLive, drawPages, resize, selectionBox, type Live } from './render';
-import { newId, type NotesDB, type PageRec, type Point, type Stroke, type Tool } from './store';
-import { askText, h, iconButton, icons, prefs } from './ui';
+import { loadPresets, newId, type NotesDB, type PageRec, type Point, type Stroke, type Tool } from './store';
+import { PALETTE, Toolbar } from './toolbar';
+import { askText, h, iconButton, icons, openPopover, prefs } from './ui';
 
-type ToolName = 'pen' | 'highlighter' | 'eraser' | 'lasso';
-type InkTool = Tool;
-
-const PALETTE: Record<InkTool, { color: string; label: string }[]> = {
-  pen: [
-    { color: '#1c1c1e', label: 'Nero' }, { color: '#1f4e9c', label: 'Blu scuro' }, { color: '#2f80ed', label: 'Azzurro' },
-    { color: '#d93025', label: 'Rosso' }, { color: '#188038', label: 'Verde' }, { color: '#e8710a', label: 'Arancione' },
-    { color: '#8e24aa', label: 'Viola' }, { color: '#80868b', label: 'Grigio' },
-  ],
-  highlighter: [
-    { color: '#ffe94d', label: 'Giallo' }, { color: '#7ee081', label: 'Verde' }, { color: '#ff8fc7', label: 'Rosa' },
-    { color: '#7cc4ff', label: 'Azzurro' }, { color: '#ffb35c', label: 'Arancione' }, { color: '#c79bff', label: 'Viola' },
-  ],
-};
-const SIZES: Record<InkTool, number[]> = { pen: [2, 3, 5], highlighter: [10, 16, 24] };
-const TOOLS: { tool: ToolName; label: string }[] = [
-  { tool: 'pen', label: 'Penna' }, { tool: 'highlighter', label: 'Evidenziatore' },
-  { tool: 'eraser', label: 'Gomma' }, { tool: 'lasso', label: 'Lazo' },
-];
 const ERASER_PX = 12;
-
-interface Settings { tool: ToolName; pen: { color: string; size: number }; highlighter: { color: string; size: number } }
-const DEFAULTS: Settings = { tool: 'pen', pen: { color: '#1c1c1e', size: 3 }, highlighter: { color: '#ffe94d', size: 16 } };
+/** Tocco a due o tre dita (annulla, ripeti): breve e quasi fermo, altrimenti è uno spostamento. */
+const TAP_MS = 300;
+const TAP_MOVE_PX = 10;
 
 export interface EditorHost {
   back(folderId: string): void;
@@ -40,7 +22,7 @@ export interface EditorHost {
 }
 
 type Gesture =
-  | { kind: 'ink'; id: number; q: Placed; points: Point[]; tool: InkTool; color: string; size: number }
+  | { kind: 'ink'; id: number; q: Placed; points: Point[]; tool: Tool; color: string; size: number }
   | { kind: 'erase'; id: number; erased: Stroke[]; at: XY }
   | { kind: 'lasso'; id: number; q: Placed; poly: XY[] }
   | { kind: 'drag'; id: number; mode: 'move' | 'scale'; from: XY; base: { dx: number; dy: number; k: number } };
@@ -49,77 +31,51 @@ type Selection = NonNullable<Live['selection']>;
 
 /** Apre il quaderno in `root`; restituisce la funzione che chiude l'editor. */
 export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: string, host: EditorHost) {
-  const doc = await Doc.open(db, notebookId, (e) => host.error('Salvataggio non riuscito', e));
-  if (!doc) return undefined;
-
-  const stored = prefs.get('tools') as Partial<Settings> | undefined;
-  const settings: Settings = { ...DEFAULTS, ...stored };
-  const saveSettings = () => prefs.set('tools', settings);
+  const [opened, presets] = await Promise.all([
+    Doc.open(db, notebookId, (e) => host.error('Salvataggio non riuscito', e)),
+    loadPresets(db),
+  ]);
+  if (!opened) return undefined;
+  const doc: Doc = opened;
 
   // ---------- DOM ----------
   const pageCanvas = h('canvas', { class: 'layer' });
   const liveCanvas = h('canvas', { class: 'layer' });
   const pageCtx = pageCanvas.getContext('2d')!;
   const liveCtx = liveCanvas.getContext('2d', { desynchronized: true })!;
-  const addPageBtn = h('button', { type: 'button', class: 'add-page' }, '+ Pagina');
-
-  const backBtn = iconButton(icons.back, 'Torna alla libreria');
-  const titleBtn = h('button', { type: 'button', class: 'title', title: 'Rinomina' }, doc.notebook.title);
-  const toolBtns = TOOLS.map(({ tool, label }) => {
-    const b = iconButton(icons[tool], label);
-    b.addEventListener('click', () => setTool(tool));
-    return b;
+  const toolbar = new Toolbar(db, presets, {
+    back: () => host.back(doc.notebook.folderId),
+    rename: async () => {
+      const title = await askText('Nome del quaderno', doc.notebook.title);
+      if (title) { doc.update({ title }); refresh(); }
+    },
+    undo: () => undo(),
+    redo: () => redo(),
+    more: (anchor) => openMenu(anchor),
+    changed: () => { if (toolbar.tool !== 'lasso') clearSelection(); },
+    error: (what, e) => host.error(what, e),
   });
-  const colorBtn = h('button', { type: 'button', class: 'icon', 'aria-label': 'Colore', title: 'Colore' }, h('span', { class: 'dot' }));
-  const sizeBtns = [0, 1, 2].map((i) => {
-    const b = h('button', { type: 'button', class: 'icon', 'aria-label': ['Fine', 'Medio', 'Grosso'][i] }, h('span', { class: 'dot' }));
-    b.addEventListener('click', () => {
-      const tool = settings.tool as InkTool;
-      settings[tool].size = SIZES[tool][i];
-      saveSettings();
-      refreshToolbar();
-    });
-    return b;
-  });
-  const undoBtn = iconButton(icons.undo, 'Annulla');
-  const redoBtn = iconButton(icons.redo, 'Ripeti');
-  const moreBtn = iconButton(icons.more, 'Altro');
-  const inkGroup = h('div', { class: 'group' }, colorBtn, ...sizeBtns);
-  const toolbar = h('header', { class: 'toolbar' },
-    backBtn, titleBtn,
-    h('div', { class: 'group' }, ...toolBtns), inkGroup,
-    h('div', { class: 'group' }, undoBtn, redoBtn, moreBtn));
-
-  const palette = h('div', { class: 'popover palette', hidden: '' });
-  const bgBtns = BACKGROUNDS.map(({ value, label }) => {
-    const b = h('button', { type: 'button', class: 'pill' }, label);
-    b.addEventListener('click', () => { doc.setBackground(value); refreshToolbar(); schedule(true); });
-    return [value, b] as const;
-  });
-  const exportBtn = h('button', { type: 'button', class: 'menu-item' }, 'Esporta PDF');
-  const menu = h('div', { class: 'popover menu', hidden: '' },
-    h('div', { class: 'label' }, 'Sfondo delle pagine'), h('div', { class: 'pills' }, ...bgBtns.map(([, b]) => b)), exportBtn);
 
   const selDelete = iconButton(icons.trash, 'Elimina selezione');
   const selbar = h('div', { class: 'selbar', hidden: '' });
   /** Selezione di soli evidenziatori: colori dell'evidenziatore; altrimenti quelli della penna, che cambiano solo i tratti a penna. */
   function fillSelbar(strokes: Stroke[]) {
-    const tool: InkTool = strokes.every((s) => s.tool === 'highlighter') ? 'highlighter' : 'pen';
+    const tool: Tool = strokes.every((s) => s.tool === 'highlighter') ? 'highlighter' : 'pen';
     selbar.replaceChildren(...PALETTE[tool].map(({ color, label }) => {
       const b = h('button', { type: 'button', class: 'swatch-btn', 'aria-label': label });
-      b.style.setProperty('--c', color);
+      b.style.setProperty('--c', inkColor(color, !!doc.notebook.dark));
       b.addEventListener('click', () => recolorSelection(color, tool));
       return b;
     }), selDelete);
   }
 
-  const editor = h('div', { class: 'editor' }, pageCanvas, liveCanvas, addPageBtn, selbar, toolbar, palette, menu);
+  const editor = h('div', { class: 'editor' }, pageCanvas, liveCanvas, selbar, toolbar.el);
   root.replaceChildren(editor);
 
   // ---------- stato ----------
   let lay = layout(doc.pages);
   let viewport = { w: innerWidth, h: innerHeight };
-  const top = () => toolbar.getBoundingClientRect().bottom + 12;
+  const top = () => toolbar.el.getBoundingClientRect().bottom + 12;
   const savedCam = prefs.get(`cam:${notebookId}`) as Camera | undefined;
   let cam: Camera = savedCam && [savedCam.x, savedCam.y, savedCam.scale].every(Number.isFinite)
     ? savedCam : fitWidth(lay.w, innerWidth, top());
@@ -127,6 +83,8 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
   let selection: Selection | null = null;
   const hidden = new Set<number>(); // tratti cancellati in corso o selezionati: non stanno sul canvas della pagina
   const fingers = new Map<number, XY>();
+  /** Dita appoggiate dal primo all'ultimo: se restano ferme e poco, è un tocco a più dita. */
+  let taps: { t: number; max: number; cancelled: boolean; starts: Map<number, XY> } | null = null;
   let loaded = true;
 
   const setCam = (c: Camera) => { cam = clamp(c, lay.w, lay.h, viewport.w, viewport.h); schedule(true); };
@@ -152,16 +110,15 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
       drawPages(pageCtx, cam, {
         placed: lay.placed,
         view: { ...tl, w: viewport.w / cam.scale, h: viewport.h / cam.scale },
-        background: doc!.notebook.background,
-        strokesOf: (id) => doc!.strokes.get(id) ?? [],
+        background: doc.notebook.background,
+        dark: doc.notebook.dark,
+        strokesOf: (id) => doc.strokesOn(id),
         hidden,
         pdfImage: (page) => host.pdfImage(db, page, cam.scale * devicePixelRatio, () => schedule(true)),
       });
-      const last = lay.placed.at(-1);
-      const below = last ? last.y + last.page.h + 16 : 0;
-      addPageBtn.style.transform = `translate(${cam.x + (lay.w / 2) * cam.scale}px, ${cam.y + below * cam.scale}px) translateX(-50%)`;
     }
     drawLive(liveCtx, cam, {
+      dark: doc.notebook.dark,
       ink: gesture?.kind === 'ink' ? gesture : undefined,
       lasso: gesture?.kind === 'lasso' ? gesture : undefined,
       selection: selection ?? undefined,
@@ -180,67 +137,22 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
     selbar.style.transform = `translate(${Math.max(8, Math.min(x, viewport.w - selbar.offsetWidth - 8))}px, ${y}px)`;
   }
 
-  function refreshToolbar() {
-    toolBtns.forEach((b, i) => b.setAttribute('aria-pressed', String(TOOLS[i].tool === settings.tool)));
-    const ink = settings.tool === 'pen' || settings.tool === 'highlighter';
-    inkGroup.hidden = !ink;
-    if (ink) {
-      const tool = settings.tool as InkTool;
-      colorBtn.querySelector<HTMLElement>('.dot')!.style.background = settings[tool].color;
-      sizeBtns.forEach((b, i) => {
-        const dot = b.querySelector<HTMLElement>('.dot')!;
-        const px = 6 + i * 5;
-        Object.assign(dot.style, { width: `${px}px`, height: `${px}px`, background: settings[tool].color });
-        b.setAttribute('aria-pressed', String(SIZES[tool][i] === settings[tool].size));
-      });
-    }
-    undoBtn.disabled = !doc!.canUndo;
-    redoBtn.disabled = !doc!.canRedo;
-    bgBtns.forEach(([value, b]) => b.setAttribute('aria-pressed', String(value === doc!.notebook.background)));
-    titleBtn.textContent = doc!.notebook.title;
-  }
-
-  function setTool(tool: ToolName) {
-    if (settings.tool === tool && tool !== 'eraser' && tool !== 'lasso') return openPopover(palette, colorBtn);
-    settings.tool = tool;
-    saveSettings();
-    if (tool !== 'lasso') clearSelection();
-    closePopovers();
-    refreshToolbar();
-  }
-
-  // ---------- popover ----------
-  function openPopover(pop: HTMLElement, anchor: HTMLElement) {
-    const wasOpen = !pop.hidden;
-    closePopovers();
-    if (wasOpen) return;
-    if (pop === palette) fillPalette();
-    pop.hidden = false;
-    const r = anchor.getBoundingClientRect();
-    pop.style.top = `${r.bottom + 6}px`;
-    pop.style.left = `${Math.max(8, Math.min(r.left, innerWidth - pop.offsetWidth - 8))}px`;
-  }
-  const closePopovers = () => { palette.hidden = true; menu.hidden = true; };
-  function fillPalette() {
-    const tool = settings.tool as InkTool;
-    palette.replaceChildren(...PALETTE[tool].map(({ color, label }) => {
-      const b = h('button', { type: 'button', class: 'swatch-btn', 'aria-label': label, 'aria-pressed': String(color === settings[tool].color) });
-      b.style.setProperty('--c', color);
-      b.addEventListener('click', () => { settings[tool].color = color; saveSettings(); closePopovers(); refreshToolbar(); });
-      return b;
-    }));
+  function refresh() {
+    toolbar.refresh({ title: doc.notebook.title, canUndo: doc.canUndo, canRedo: doc.canRedo, dark: !!doc.notebook.dark });
   }
 
   // ---------- modifiche ----------
   function commit(op: Parameters<Doc['commit']>[0]) {
-    doc!.commit(op);
+    doc.commit(op);
     afterChange();
   }
   function afterChange() {
-    lay = layout(doc!.pages);
-    refreshToolbar();
-    schedule(true);
+    lay = layout(doc.pages);
+    refresh();
+    setCam(cam); // una pagina tolta può lasciare la vista oltre la fine del quaderno
   }
+  function undo() { endGesture(); clearSelection(); doc.undo(); afterChange(); }
+  function redo() { endGesture(); clearSelection(); doc.redo(); afterChange(); }
 
   function clearSelection() {
     if (!selection) return;
@@ -256,7 +168,7 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
     for (const s of strokes) hidden.add(s.id);
     schedule(true);
   }
-  function recolorSelection(color: string, tool: InkTool) {
+  function recolorSelection(color: string, tool: Tool) {
     if (!selection) return;
     const after = selection.strokes.map((s) => (s.tool === tool ? { ...s, color } : s));
     commit({ before: selection.strokes, after });
@@ -268,25 +180,68 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
     clearSelection();
   });
 
-  function addPage() {
-    const last = doc!.pages.at(-1)!;
-    const page: PageRec = { id: newId(), notebookId, index: doc!.pages.length, w: last.w, h: last.h };
-    commit({ before: [], after: [], page });
-    const q = lay.placed.at(-1)!;
-    setCam({ ...cam, y: top() - q.y * cam.scale });
+  // ---------- pagine ----------
+  // Pagina bianca grande come `like` (anche dopo una slide PDF), in posizione `index`.
+  const blankPage = (index: number, like: PageRec): PageRec => ({ id: newId(), notebookId, index, w: like.w, h: like.h });
+
+  /** La pagina al centro dello schermo (o la più vicina): quella su cui agisce il menu ⋯. */
+  function currentPage(): Placed {
+    const y = toPage(cam, { x: 0, y: (top() + viewport.h) / 2 }).y;
+    const gap = (q: Placed) => Math.max(0, q.y - y, y - q.y - q.page.h);
+    return lay.placed.reduce((a, b) => (gap(b) < gap(a) ? b : a));
+  }
+
+  function insertPageAfter(q: Placed) {
+    clearSelection();
+    const next = doc.pages[doc.pages.indexOf(q.page) + 1];
+    // shortcut: indice a metà tra le vicine; dopo ~50 inserimenti nello stesso punto i numeri si confondono, allora rinumerare.
+    const page = blankPage(next ? (q.page.index + next.index) / 2 : q.page.index + 1, q.page);
+    commit({ before: [], after: [], pageAdded: page });
+    const placed = lay.placed.find((p) => p.page === page)!;
+    setCam({ ...cam, y: top() - placed.y * cam.scale });
+  }
+
+  function deletePage(q: Placed) {
+    if (doc.pages.length <= 1) return;
+    clearSelection();
+    commit({ before: [...doc.strokesOn(q.page.id)], after: [], pageRemoved: q.page });
+  }
+
+  function openMenu(anchor: HTMLElement) {
+    const q = currentPage();
+    const item = (label: string, fn: () => void, disabled = false) => {
+      const b = h('button', { type: 'button', class: 'menu-item' }, label);
+      b.disabled = disabled;
+      b.addEventListener('click', () => { close(); fn(); });
+      return b;
+    };
+    const bgBtns = BACKGROUNDS.map(({ value, label }) => item(label, () => { doc.update({ background: value }); schedule(true); }));
+    bgBtns.forEach((b, i) => { b.className = 'pill'; b.setAttribute('aria-pressed', String(BACKGROUNDS[i].value === doc.notebook.background)); });
+    const dark = h('input', { type: 'checkbox', role: 'switch' });
+    dark.checked = !!doc.notebook.dark;
+    dark.addEventListener('change', () => { doc.update({ dark: dark.checked }); refresh(); schedule(true); });
+    const close = openPopover(anchor,
+      h('div', { class: 'label' }, `Pagina ${doc.pages.indexOf(q.page) + 1} di ${doc.pages.length}`),
+      item('Inserisci pagina dopo questa', () => insertPageAfter(q)),
+      item('Elimina questa pagina', () => deletePage(q), doc.pages.length <= 1),
+      h('div', { class: 'label' }, 'Sfondo delle pagine'),
+      h('div', { class: 'pills' }, ...bgBtns),
+      h('label', { class: 'toggle' }, dark, 'Carta scura'),
+      item('Esporta PDF', () => host.exportPdf(doc)));
   }
 
   // ---------- penna e mouse ----------
   function startGesture(e: PointerEvent) {
     const p = docPoint(e);
     const id = e.pointerId;
-    if (settings.tool === 'pen' || settings.tool === 'highlighter') {
+    const preset = toolbar.preset;
+    if (preset) {
       const q = pageAt(lay.placed, p);
       if (!q) return;
       clearSelection();
       // Strumento, colore e spessore si fissano adesso: se durante il tratto si tocca la barra, il tratto non cambia.
-      gesture = { kind: 'ink', id, q, points: [pointOf(e, q)], tool: settings.tool, ...settings[settings.tool] };
-    } else if (settings.tool === 'eraser') {
+      gesture = { kind: 'ink', id, q, points: [pointOf(e, q)], tool: preset.tool, color: preset.color, size: preset.size };
+    } else if (toolbar.tool === 'eraser') {
       gesture = { kind: 'erase', id, erased: [], at: { x: e.clientX, y: e.clientY } };
       erase(e);
     } else if (selection && hitSelection(p)) {
@@ -339,7 +294,7 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
     if (!q) return;
     const lp = local(p, q);
     let hit = false;
-    for (const s of doc!.strokes.get(q.page.id) ?? []) {
+    for (const s of doc.strokesOn(q.page.id)) {
       if (!hidden.has(s.id) && touches(s, lp, ERASER_PX / cam.scale)) {
         hidden.add(s.id);
         g.erased.push(s);
@@ -347,6 +302,19 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
       }
     }
     if (hit) schedule(true);
+  }
+
+  function endInk(g: Extract<Gesture, { kind: 'ink' }>) {
+    const { q, tool, color, size, points } = g;
+    // Scarabocchio sopra dei tratti: li cancella interi, e lo scarabocchio non resta.
+    if (isScribble(points)) {
+      const erased = doc.strokesOn(q.page.id).filter((s) => points.some(([x, y]) => touches(s, { x, y }, size / 2)));
+      if (erased.length) return commit({ before: erased, after: [] });
+    }
+    const stroke: Stroke = { id: doc.newStrokeId(), pageId: q.page.id, tool, color, size, points };
+    // Si scrive sull'ultima pagina: se ne aggiunge una sotto. Stessa modifica del tratto, così "annulla" toglie entrambi.
+    const last = doc.pages.at(-1)!;
+    commit({ before: [], after: [stroke], pageAdded: q.page === last ? blankPage(last.index + 1, last) : undefined });
   }
 
   function endGesture(e?: PointerEvent) {
@@ -360,14 +328,15 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
         const last = g.points.at(-1)!;
         if (x !== last[0] || y !== last[1]) g.points.push([x, y, last[2]]);
       }
-      const { tool, color, size, points } = g;
-      commit({ before: [], after: [{ id: doc!.newStrokeId(), pageId: g.q.page.id, tool, color, size, points }] });
+      endInk(g);
     } else if (g.kind === 'erase') {
       hidden.clear();
-      if (g.erased.length) commit({ before: g.erased, after: [] });
-      else schedule();
+      if (g.erased.length) {
+        commit({ before: g.erased, after: [] });
+        toolbar.returnToInk(); // cancellato qualcosa: si torna a scrivere con l'ultima penna
+      } else schedule(true);
     } else if (g.kind === 'lasso') {
-      select(g.q, (doc!.strokes.get(g.q.page.id) ?? []).filter((s) => lassoed(s, g.poly)));
+      select(g.q, doc.strokesOn(g.q.page.id).filter((s) => lassoed(s, g.poly)));
     } else if (selection) {
       const { q, box, dx, dy, k, strokes } = selection;
       if (dx || dy || k !== 1) {
@@ -379,7 +348,7 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
     schedule();
   }
 
-  // ---------- dita: spostare e zoomare ----------
+  // ---------- dita: spostare, zoomare, toccare per annullare ----------
   let glide = { vx: 0, vy: 0, t: 0, raf: 0 };
   const stopGlide = () => { cancelAnimationFrame(glide.raf); glide.raf = 0; };
   function startGlide() {
@@ -398,15 +367,18 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
   }
 
   liveCanvas.addEventListener('pointerdown', (e) => {
-    closePopovers();
     stopGlide();
     if (e.pointerType === 'touch') {
-      fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      const at = { x: e.clientX, y: e.clientY };
+      if (!fingers.size) taps = { t: e.timeStamp, max: 0, cancelled: !!gesture, starts: new Map() };
+      fingers.set(e.pointerId, at);
+      if (taps) { taps.starts.set(e.pointerId, at); taps.max = Math.max(taps.max, fingers.size); }
       glide = { vx: 0, vy: 0, t: e.timeStamp, raf: 0 };
       return;
     }
     // Disegnano la Pencil e il mouse (prove dal portatile); il dito mai, così il palmo non lascia segni.
     if (!loaded || e.button !== 0 || (e.pointerType !== 'pen' && e.pointerType !== 'mouse')) return;
+    if (taps) taps.cancelled = true; // il palmo appoggiato mentre si scrive non è un tocco per annullare
     endGesture(); // un gesto rimasto aperto non deve bloccare la penna
     startGesture(e);
   });
@@ -415,7 +387,10 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
     if (e.pointerType === 'touch') {
       if (!fingers.has(e.pointerId)) return;
       const before = [...fingers.values()].slice(0, 2);
-      fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      const at = { x: e.clientX, y: e.clientY };
+      fingers.set(e.pointerId, at);
+      const start = taps?.starts.get(e.pointerId);
+      if (taps && start && Math.hypot(at.x - start.x, at.y - start.y) > TAP_MOVE_PX) taps.cancelled = true;
       if (fingers.size !== 2 || gesture) return; // mentre la Pencil scrive, palmo e dita non spostano la pagina
       const [a1, b1] = [...fingers.values()];
       const next = pinch(cam, before[0], before[1], a1, b1);
@@ -433,8 +408,18 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
 
   const onUp = (e: PointerEvent) => {
     if (e.pointerType === 'touch') {
-      if (fingers.size === 2 && fingers.has(e.pointerId) && !gesture && e.timeStamp - glide.t < 80) startGlide();
+      if (!fingers.has(e.pointerId)) return;
+      if (fingers.size === 2 && !gesture && e.timeStamp - glide.t < 80) startGlide();
       fingers.delete(e.pointerId);
+      if (e.type === 'pointercancel' && taps) taps.cancelled = true;
+      if (!fingers.size && taps) {
+        const t = taps;
+        taps = null;
+        if (!t.cancelled && !gesture && e.timeStamp - t.t < TAP_MS) {
+          if (t.max === 2) undo();
+          else if (t.max === 3) redo();
+        }
+      }
       return;
     }
     if (gesture?.id === e.pointerId) endGesture(e); // anche su pointercancel (es. Scribble): l'inchiostro già scritto resta
@@ -459,19 +444,6 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
   const noGesture = (e: Event) => e.preventDefault();
   document.addEventListener('gesturestart', noGesture);
 
-  // ---------- pulsanti ----------
-  backBtn.addEventListener('click', () => host.back(doc.notebook.folderId));
-  titleBtn.addEventListener('click', async () => {
-    const title = await askText('Nome del quaderno', doc.notebook.title);
-    if (title) { doc.setTitle(title); refreshToolbar(); }
-  });
-  colorBtn.addEventListener('click', () => openPopover(palette, colorBtn));
-  moreBtn.addEventListener('click', () => openPopover(menu, moreBtn));
-  exportBtn.addEventListener('click', () => { closePopovers(); host.exportPdf(doc); });
-  undoBtn.addEventListener('click', () => { endGesture(); clearSelection(); doc.undo(); afterChange(); });
-  redoBtn.addEventListener('click', () => { endGesture(); clearSelection(); doc.redo(); afterChange(); });
-  addPageBtn.addEventListener('click', addPage);
-
   // ---------- finestra ----------
   function onResize() {
     cam = recenter(cam, viewport.w, viewport.h, innerWidth, innerHeight); // rotazione: resta al centro ciò che era al centro
@@ -486,7 +458,7 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
   document.addEventListener('visibilitychange', onHide);
 
   onResize();
-  refreshToolbar();
+  refresh();
 
   return () => {
     loaded = false;

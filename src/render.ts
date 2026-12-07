@@ -1,7 +1,7 @@
 import type { Camera, XY } from './camera';
 import type { Box, Placed } from './geometry';
-import { HIGHLIGHTER_ALPHA, outline, paintOrder, strokeOutline } from './ink';
-import { PAPER_DOT, PAPER_LINE, paper } from './paper';
+import { alphaOf, inkColor, outline, paintOrder, strokeOutline } from './ink';
+import { paper, paperColors } from './paper';
 import type { Background, PageRec, Point, Stroke, Tool } from './store';
 
 const DESK = '#d6d6db';
@@ -19,11 +19,14 @@ function pathOf(s: Stroke) {
   return p;
 }
 
-function fillStroke(ctx: CanvasRenderingContext2D, s: Stroke) {
-  ctx.globalAlpha = s.tool === 'highlighter' ? HIGHLIGHTER_ALPHA : 1;
-  ctx.fillStyle = s.color;
+function fillStroke(ctx: CanvasRenderingContext2D, s: Stroke, dark: boolean) {
+  ctx.globalAlpha = alphaOf(s.tool);
+  ctx.fillStyle = inkColor(s.color, dark);
   ctx.fill(pathOf(s));
 }
+
+/** Carta scura solo sulle pagine bianche: le slide PDF hanno i loro colori. */
+const darkOn = (page: PageRec, dark?: boolean) => !!dark && !page.pdf;
 
 export function resize(ctx: CanvasRenderingContext2D) {
   const c = ctx.canvas;
@@ -45,6 +48,7 @@ export interface PageLayer {
   /** Zona del documento inquadrata dallo schermo. */
   view: Box;
   background: Background;
+  dark?: boolean;
   strokesOf: (pageId: string) => Stroke[];
   /** Tratti da non disegnare qui (gomma in corso, selezione del lazo: stanno sul canvas live). */
   hidden: Set<number>;
@@ -58,6 +62,7 @@ export function drawPages(ctx: CanvasRenderingContext2D, cam: Camera, layer: Pag
   for (const q of layer.placed) {
     if (!visible(q, layer.view)) continue;
     const { w, h } = q.page;
+    const dark = darkOn(q.page, layer.dark);
     ctx.save();
     enterPage(ctx, cam, q);
     ctx.fillStyle = '#0000001a';
@@ -65,28 +70,30 @@ export function drawPages(ctx: CanvasRenderingContext2D, cam: Camera, layer: Pag
     ctx.beginPath();
     ctx.rect(0, 0, w, h);
     ctx.clip();
-    ctx.fillStyle = '#fff';
+    ctx.fillStyle = paperColors(dark).fill;
     ctx.fillRect(0, 0, w, h);
     const img = q.page.pdf && layer.pdfImage(q.page);
     if (img) ctx.drawImage(img, 0, 0, w, h);
-    else if (!q.page.pdf) drawPaper(ctx, layer.background, w, h);
-    for (const s of paintOrder(layer.strokesOf(q.page.id))) if (!layer.hidden.has(s.id)) fillStroke(ctx, s);
+    else if (!q.page.pdf) drawPaper(ctx, layer.background, dark, w, h);
+    for (const s of paintOrder(layer.strokesOf(q.page.id))) if (!layer.hidden.has(s.id)) fillStroke(ctx, s, dark);
     ctx.restore();
   }
 }
 
-function drawPaper(ctx: CanvasRenderingContext2D, bg: Background, w: number, h: number) {
+function drawPaper(ctx: CanvasRenderingContext2D, bg: Background, dark: boolean, w: number, h: number) {
   const { lines, dots } = paper(bg, w, h);
+  const colors = paperColors(dark);
   ctx.beginPath();
   for (const [x1, y1, x2, y2] of lines) { ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); }
-  ctx.strokeStyle = PAPER_LINE;
+  ctx.strokeStyle = colors.line;
   ctx.lineWidth = 0.4;
   ctx.stroke();
-  ctx.fillStyle = PAPER_DOT;
+  ctx.fillStyle = colors.dot;
   for (const [x, y] of dots) ctx.fillRect(x - 0.5, y - 0.5, 1, 1);
 }
 
 export interface Live {
+  dark?: boolean;
   ink?: { q: Placed; tool: Tool; color: string; size: number; points: Point[] };
   lasso?: { q: Placed; poly: XY[] };
   selection?: { q: Placed; strokes: Stroke[]; box: Box; dx: number; dy: number; k: number };
@@ -101,8 +108,8 @@ export function drawLive(ctx: CanvasRenderingContext2D, cam: Camera, live: Live)
     ctx.save();
     enterPage(ctx, cam, ink.q);
     clipPage(ctx, ink.q.page);
-    ctx.globalAlpha = ink.tool === 'highlighter' ? HIGHLIGHTER_ALPHA : 1;
-    ctx.fillStyle = ink.color;
+    ctx.globalAlpha = alphaOf(ink.tool);
+    ctx.fillStyle = inkColor(ink.color, darkOn(ink.q.page, live.dark));
     ctx.fill(toPath(outline(ink.tool, ink.size, ink.points, false)));
     ctx.restore();
   }
@@ -123,7 +130,7 @@ export function drawLive(ctx: CanvasRenderingContext2D, cam: Camera, live: Live)
     ctx.translate(box.x + dx, box.y + dy);
     ctx.scale(k, k);
     ctx.translate(-box.x, -box.y);
-    for (const s of paintOrder(selection.strokes)) fillStroke(ctx, s);
+    for (const s of paintOrder(selection.strokes)) fillStroke(ctx, s, darkOn(q.page, live.dark));
     ctx.restore();
     ctx.save();
     enterPage(ctx, cam, q);

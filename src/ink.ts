@@ -2,6 +2,15 @@ import { getStroke } from 'perfect-freehand';
 import type { Point, Stroke, Tool } from './store';
 
 export const HIGHLIGHTER_ALPHA = 0.4;
+export const alphaOf = (tool: Tool) => (tool === 'highlighter' ? HIGHLIGHTER_ALPHA : 1);
+
+/** Su carta scura il nero (e i colori quasi neri) si vede bianco: il dato non cambia, cambia solo come appare. */
+export function inkColor(color: string, dark: boolean): string {
+  if (!dark) return color;
+  const n = parseInt(color.slice(1), 16);
+  const luminance = (0.2126 * ((n >> 16) & 255) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255)) / 255;
+  return luminance < 0.2 ? '#f2f2f7' : color;
+}
 
 const OPTIONS: Record<Tool, Parameters<typeof getStroke>[1]> = {
   pen: { thinning: 0.6, smoothing: 0.5, streamline: 0.5, simulatePressure: false },

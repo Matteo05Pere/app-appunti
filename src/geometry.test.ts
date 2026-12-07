@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { PAGE_GAP, inPolygon, lassoed, layout, pageAt, touches, transform } from './geometry';
+import { PAGE_GAP, inPolygon, isScribble, lassoed, layout, pageAt, touches, transform } from './geometry';
 import type { PageRec, Stroke } from './store';
 
 const page = (id: string, w: number, h: number): PageRec => ({ id, notebookId: 'n', index: 0, w, h });
@@ -43,4 +43,33 @@ test('sposta e scala attorno all\'origine, spessore compreso', () => {
   expect(t.size).toBe(4);
   expect(t.id).toBe(s.id);
   expect(s.points[0]).toEqual([10, 10, 0.5]); // l'originale non cambia: serve per annullare
+});
+
+// ---------- scarabocchio ----------
+const sample = (f: (u: number) => [number, number], steps = 400): [number, number, number][] =>
+  Array.from({ length: steps + 1 }, (_, i) => [...f(i / steps), 0.5] as [number, number, number]);
+/** Zig-zag di `passes` passate larghe `w`, che scende piano e ha gli angoli un po' arrotondati come a mano. */
+const zigzag = (passes: number, w = 80, angle = 0) => sample((u) => {
+  const s = u * passes;
+  const k = Math.floor(s), f = s - k;
+  const eased = f < 0.1 ? f * f * 5 : f > 0.9 ? 1 - (1 - f) * (1 - f) * 5 : f; // rallenta vicino agli angoli
+  const x = (k % 2 ? 1 - eased : eased) * w, y = s * 3;
+  return [100 + x * Math.cos(angle) - y * Math.sin(angle), 100 + x * Math.sin(angle) + y * Math.cos(angle)];
+});
+const loops = (n: number, rx: number, ry: number) =>
+  sample((u) => [100 + rx * Math.cos(u * n * 2 * Math.PI), 100 + ry * Math.sin(u * n * 2 * Math.PI) + u * 4]);
+
+test('scarabocchio: lo zig-zag avanti e indietro sì, in ogni direzione', () => {
+  expect(isScribble(zigzag(7))).toBe(true);
+  expect(isScribble(zigzag(7, 60, Math.PI / 2))).toBe(true); // in verticale
+  expect(isScribble(zigzag(8, 70, Math.PI / 5))).toBe(true); // in diagonale
+});
+
+test('scarabocchio: cerchiare una parola, scrivere, tirare una riga no', () => {
+  expect(isScribble(loops(3, 40, 40))).toBe(false); // cerchio ripassato 3 volte
+  expect(isScribble(loops(3, 60, 15))).toBe(false); // ellisse schiacciata attorno a una parola
+  expect(isScribble(zigzag(3))).toBe(false); // solo due inversioni: una "N", non uno scarabocchio
+  expect(isScribble(sample((u) => [100 + u * 200, 100 + u * 5]))).toBe(false); // riga
+  // "mmmm" in corsivo: va sempre avanti, torna indietro solo di poco
+  expect(isScribble(sample((u) => [100 + u * 200 - Math.sin(u * 8 * Math.PI) * 6, 100 + Math.abs(Math.sin(u * 8 * Math.PI)) * -20]))).toBe(false);
 });

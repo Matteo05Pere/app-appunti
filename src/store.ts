@@ -30,10 +30,15 @@ export interface Notebook {
   title: string;
   color: string;
   background: Background;
+  /** Carta scura: il nero si vede bianco. Assente nei quaderni creati prima della versione 3. */
+  dark?: boolean;
   updatedAt: number;
 }
 
 export interface Folder { id: string; name: string }
+
+/** Una penna o un evidenziatore preferito: colore e spessore insieme, come una penna vera sul tavolo. */
+export interface Preset { id: string; tool: Tool; color: string; size: number; order: number }
 export interface PdfFile { id: string; data: ArrayBuffer }
 
 export const A4 = { w: 595, h: 842 };
@@ -50,6 +55,7 @@ export class NotesDB extends Dexie {
   notebooks!: EntityTable<Notebook, 'id'>;
   folders!: EntityTable<Folder, 'id'>;
   pdfs!: EntityTable<PdfFile, 'id'>;
+  presets!: EntityTable<Preset, 'id'>;
 
   constructor(name = 'appunti') {
     super(name);
@@ -68,12 +74,39 @@ export class NotesDB extends Dexie {
         } satisfies Notebook);
         await tx.table('pages').bulkAdd(pageIds.map((id, index): PageRec => ({ id, notebookId, index, ...A4 })));
       });
+    // v3: penne preferite (create la prima volta che servono, vedi loadPresets) e carta scura (campo facoltativo).
+    this.version(3).stores({ presets: 'id' });
   }
+}
+
+export const SIZE_RANGE: Record<Tool, { min: number; max: number; step: number }> = {
+  pen: { min: 1, max: 10, step: 0.5 },
+  highlighter: { min: 6, max: 36, step: 1 },
+};
+
+const DEFAULT_PRESETS: Omit<Preset, 'id' | 'order'>[] = [
+  { tool: 'pen', color: '#1c1c1e', size: 3 }, { tool: 'pen', color: '#1f4e9c', size: 3 }, { tool: 'pen', color: '#d93025', size: 3 },
+  { tool: 'highlighter', color: '#ffe94d', size: 16 }, { tool: 'highlighter', color: '#7ee081', size: 16 },
+  { tool: 'highlighter', color: '#ff8fc7', size: 16 },
+];
+
+/** Le penne preferite in ordine; se per uno strumento non ce n'è nessuna, si rimettono quelle di partenza. */
+export async function loadPresets(db: NotesDB): Promise<Preset[]> {
+  return db.transaction('rw', db.presets, async () => {
+    const all = await db.presets.orderBy('id').toArray();
+    for (const tool of ['pen', 'highlighter'] as const) {
+      if (all.some((p) => p.tool === tool)) continue;
+      const seeded = DEFAULT_PRESETS.filter((p) => p.tool === tool).map((p, order) => ({ ...p, id: newId(), order }));
+      await db.presets.bulkAdd(seeded);
+      all.push(...seeded);
+    }
+    return all.sort((a, b) => a.order - b.order);
+  });
 }
 
 export async function createNotebook(
   db: NotesDB,
-  fields: Pick<Notebook, 'title' | 'color' | 'background' | 'folderId'>,
+  fields: Pick<Notebook, 'title' | 'color' | 'background' | 'folderId' | 'dark'>,
   pages: Omit<PageRec, 'id' | 'notebookId' | 'index'>[] = [A4],
 ): Promise<string> {
   const id = newId();
@@ -91,10 +124,9 @@ export async function deleteNotebook(db: NotesDB, id: string) {
     await db.strokes.where('pageId').anyOf(pages.map((p) => p.id)).delete();
     await db.pages.bulkDelete(pages.map((p) => p.id));
     await db.notebooks.delete(id);
-    for (const fileId of new Set(pages.flatMap((p) => (p.pdf ? [p.pdf.fileId] : [])))) {
-      const stillUsed = await db.pages.filter((p) => p.pdf?.fileId === fileId).count();
-      if (!stillUsed) await db.pdfs.delete(fileId);
-    }
+    // Anche i PDF rimasti senza pagine (tutte le slide eliminate una per una) si tolgono qui.
+    const used = new Set((await db.pages.toArray()).flatMap((p) => (p.pdf ? [p.pdf.fileId] : [])));
+    await db.pdfs.bulkDelete((await db.pdfs.toCollection().primaryKeys()).filter((id) => !used.has(id)));
   });
 }
 

@@ -99,13 +99,13 @@ test('aggiungere una pagina si annulla, e la pagina sparisce anche dal database'
   const db = open();
   const doc = (await Doc.open(db, await notebook(db)))!;
   const page = { id: 'nuova', notebookId: doc.notebook.id, index: 1, ...A4 };
-  doc.commit({ before: [], after: [], page });
+  doc.commit({ before: [], after: [], pageAdded: page });
   ink(doc, 1, 7);
   expect((await reopen(doc)).pages.map((p) => p.id)).toEqual([doc.pages[0].id, 'nuova']);
 
   const doc2 = (await Doc.open(open(doc.db.name), doc.notebook.id))!;
   const page2 = { ...page, id: 'altra', index: 2 };
-  doc2.commit({ before: [], after: [], page: page2 });
+  doc2.commit({ before: [], after: [], pageAdded: page2 });
   doc2.undo();
   expect(doc2.pages).toHaveLength(2);
   expect((await reopen(doc2)).pages).toHaveLength(2);
@@ -156,8 +156,7 @@ test('un quaderno aperto mentre l\'altro sta ancora salvando non riusa gli stess
 test('sfondo e titolo si salvano', async () => {
   const db = open();
   const doc = (await Doc.open(db, await notebook(db)))!;
-  doc.setBackground('dotted');
-  doc.setTitle('Fisica');
+  doc.update({ background: 'dotted', title: 'Fisica' });
   expect((await reopen(doc)).notebook).toMatchObject({ background: 'dotted', title: 'Fisica' });
 });
 

@@ -1,8 +1,8 @@
 import { PDFDocument, rgb } from 'pdf-lib';
 import type { Doc } from './doc';
 import type { PageRec } from './store';
-import { HIGHLIGHTER_ALPHA, paintOrder, strokeOutline, svgPath } from './ink';
-import { PAPER_DOT, PAPER_LINE, paper } from './paper';
+import { alphaOf, inkColor, paintOrder, strokeOutline, svgPath } from './ink';
+import { paper, paperColors } from './paper';
 
 const color = (hex: string) => {
   const n = parseInt(hex.slice(1), 16);
@@ -16,7 +16,12 @@ export async function exportPdf(doc: Doc, pagePng?: (page: PageRec) => Promise<U
   out.setCreator('Appunti');
   const sources = new Map<string, Promise<PDFDocument>>();
 
-  for (const page of doc.pages) {
+  // L'ultima pagina, quella vuota pronta per scrivere, non serve nel PDF.
+  const last = doc.pages.at(-1);
+  const pages = doc.pages.length > 1 && last && !last.pdf && !doc.strokesOn(last.id).length ? doc.pages.slice(0, -1) : doc.pages;
+
+  for (const page of pages) {
+    const dark = !!doc.notebook.dark && !page.pdf;
     // Origine dei tratti in coordinate PDF: angolo in alto a sinistra della zona visibile della pagina.
     let origin = { x: 0, y: page.h };
     let p;
@@ -44,16 +49,18 @@ export async function exportPdf(doc: Doc, pagePng?: (page: PageRec) => Promise<U
       }
     } else {
       p = out.addPage([page.w, page.h]);
+      const colors = paperColors(dark);
+      if (dark) p.drawRectangle({ x: 0, y: 0, width: page.w, height: page.h, color: color(colors.fill) });
       const { lines, dots } = paper(doc.notebook.background, page.w, page.h);
       for (const [x1, y1, x2, y2] of lines) {
-        p.drawLine({ start: { x: x1, y: page.h - y1 }, end: { x: x2, y: page.h - y2 }, thickness: 0.4, color: color(PAPER_LINE) });
+        p.drawLine({ start: { x: x1, y: page.h - y1 }, end: { x: x2, y: page.h - y2 }, thickness: 0.4, color: color(colors.line) });
       }
-      for (const [x, y] of dots) p.drawRectangle({ x: x - 0.5, y: page.h - y - 0.5, width: 1, height: 1, color: color(PAPER_DOT) });
+      for (const [x, y] of dots) p.drawRectangle({ x: x - 0.5, y: page.h - y - 0.5, width: 1, height: 1, color: color(colors.dot) });
     }
-    for (const s of paintOrder(doc.strokes.get(page.id) ?? [])) {
+    for (const s of paintOrder(doc.strokesOn(page.id))) {
       // drawSvgPath usa le coordinate SVG (y verso il basso) a partire da `origin`.
       p.drawSvgPath(svgPath(strokeOutline(s)), {
-        ...origin, color: color(s.color), opacity: s.tool === 'highlighter' ? HIGHLIGHTER_ALPHA : 1, borderWidth: 0,
+        ...origin, color: color(inkColor(s.color, dark)), opacity: alphaOf(s.tool), borderWidth: 0,
       });
     }
   }

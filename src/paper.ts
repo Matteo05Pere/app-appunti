@@ -6,8 +6,10 @@ export const BACKGROUNDS: { value: Background; label: string }[] = [
 ];
 
 const MM = 72 / 25.4;
-export const PAPER_LINE = '#c5d8ec';
-export const PAPER_DOT = '#9fb2c6';
+/** Colori della carta: chiara, o scura (grigio antracite con righe chiare). */
+export const paperColors = (dark?: boolean) => (dark
+  ? { fill: '#2b2b2e', line: '#4a5361', dot: '#6c7686' }
+  : { fill: '#ffffff', line: '#c5d8ec', dot: '#9fb2c6' });
 
 /** Linee [x1, y1, x2, y2] e puntini [x, y] dello sfondo, in punti PDF. Li usano sia il canvas sia l'export. */
 export function paper(bg: Background, w: number, h: number): { lines: number[][]; dots: number[][] } {
