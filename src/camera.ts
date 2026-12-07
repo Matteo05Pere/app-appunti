@@ -12,6 +12,11 @@ export const toPage = (c: Camera, s: XY): XY => ({ x: (s.x - c.x) / c.scale, y: 
 /** Misura di partenza: il quaderno largo quanto lo schermo meno un piccolo margine. È anche lo zoom minimo. */
 const fitScale = (docW: number, screenW: number) => (screenW * (1 - 2 * MARGIN)) / docW;
 
+export function zoomRange(docW: number, screenW: number) {
+  const fit = fitScale(docW, screenW);
+  return { min: fit, max: fit * MAX_ZOOM };
+}
+
 /** Inquadra il documento largo `docW` sulla larghezza dello schermo, a partire dall'alto. */
 export function fitWidth(docW: number, screenW: number, top: number): Camera {
   const scale = fitScale(docW, screenW);
@@ -23,8 +28,8 @@ export function fitWidth(docW: number, screenW: number, top: number): Camera {
  * mai oltre i bordi del quaderno; sopra si ferma sotto la barra, sotto al fondo dello schermo.
  */
 export function clamp(c: Camera, docW: number, docH: number, screen: { w: number; h: number; top: number }): Camera {
-  const fit = fitScale(docW, screen.w);
-  const scale = Math.min(fit * MAX_ZOOM, Math.max(fit, c.scale));
+  const range = zoomRange(docW, screen.w);
+  const scale = Math.min(range.max, Math.max(range.min, c.scale));
   // Se lo zoom era oltre i limiti si corregge attorno al centro dello schermo.
   const k = scale / c.scale;
   const cx = screen.w / 2, cy = screen.h / 2;
@@ -34,11 +39,14 @@ export function clamp(c: Camera, docW: number, docH: number, screen: { w: number
   return { scale, x, y };
 }
 
-/** Due dita passano da (a0, b0) a (a1, b1): il punto della pagina sotto il loro centro resta sotto il centro. */
-export function pinch(c: Camera, a0: XY, b0: XY, a1: XY, b1: XY): Camera {
+/**
+ * Due dita passano da (a0, b0) a (a1, b1): il punto della pagina sotto il loro centro resta sotto il centro.
+ * Lo zoom si ferma ai limiti di `range` restando sotto le dita (non salta verso il centro dello schermo).
+ */
+export function pinch(c: Camera, a0: XY, b0: XY, a1: XY, b1: XY, range = { min: 0, max: Infinity }): Camera {
   const d0 = Math.hypot(b0.x - a0.x, b0.y - a0.y);
   const d1 = Math.hypot(b1.x - a1.x, b1.y - a1.y);
-  const scale = d0 > 0 ? (c.scale * d1) / d0 : c.scale; // i limiti li mette clamp
+  const scale = Math.min(range.max, Math.max(range.min, d0 > 0 ? (c.scale * d1) / d0 : c.scale));
   const p = toPage(c, { x: (a0.x + b0.x) / 2, y: (a0.y + b0.y) / 2 });
   const m1 = { x: (a1.x + b1.x) / 2, y: (a1.y + b1.y) / 2 };
   return { scale, x: m1.x - p.x * scale, y: m1.y - p.y * scale };

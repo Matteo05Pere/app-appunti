@@ -54,6 +54,16 @@ test('spostare due dita insieme sposta la pagina senza zoom', () => {
   expect(next).toEqual({ x: 40, y: 25, scale: 2 });
 });
 
+test('allargando oltre il limite lo zoom si ferma, e il punto sotto le dita resta sotto le dita', () => {
+  const c: Camera = { x: 30, y: -20, scale: 1.5 };
+  const under = toPage(c, { x: 200, y: 300 });
+  const next = pinch(c, { x: 150, y: 300 }, { x: 250, y: 300 }, { x: 0, y: 300 }, { x: 400, y: 300 }, { min: 1, max: 2 });
+  expect(next.scale).toBe(2);
+  const p = toScreen(next, under);
+  expect(p.x).toBeCloseTo(200);
+  expect(p.y).toBeCloseTo(300);
+});
+
 test('due dita sovrapposte non rompono la camera', () => {
   const c: Camera = { x: 0, y: 0, scale: 1 };
   expect(pinch(c, { x: 0, y: 0 }, { x: 0, y: 0 }, { x: 5, y: 5 }, { x: 5, y: 5 }).scale).toBe(1);

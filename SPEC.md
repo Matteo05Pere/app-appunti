@@ -40,7 +40,7 @@ L'MVP copre quello che si usa davvero a lezione; tutto il resto aspetta che la s
 - Penna con pressione, evidenziatore trasparente, gomma a tratto intero
 - Lazo per selezionare, spostare, ridimensionare, cambiare colore
 - Annulla/ripeti, tavolozza di 6–8 colori e 3 spessori preferiti
-- Solo la Pencil disegna; due dita per spostare e zoomare (rifiuto del palmo)
+- Solo la Pencil disegna; un dito scorre, due dita zoomano (rifiuto del palmo)
 - Salvataggio automatico locale, funzionamento offline
 - Export di un quaderno in PDF
 
