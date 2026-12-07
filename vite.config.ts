@@ -1,0 +1,26 @@
+import { defineConfig } from 'vite';
+import { VitePWA } from 'vite-plugin-pwa';
+
+export default defineConfig(({ command, isPreview }) => ({
+  // GitHub Pages serve l'app da https://<utente>.github.io/app-appunti/
+  base: command === 'build' || isPreview ? '/app-appunti/' : '/',
+  plugins: [
+    VitePWA({
+      // La nuova versione si attiva alla riapertura: mai un ricaricamento mentre si scrive.
+      registerType: 'autoUpdate',
+      includeAssets: ['icon.svg', 'icon-180.png'],
+      manifest: {
+        name: 'Appunti',
+        lang: 'it',
+        short_name: 'Appunti',
+        display: 'standalone',
+        background_color: '#d6d6db',
+        theme_color: '#d6d6db',
+        icons: [
+          { src: 'icon-192.png', sizes: '192x192', type: 'image/png' },
+          { src: 'icon-512.png', sizes: '512x512', type: 'image/png' },
+        ],
+      },
+    }),
+  ],
+}));
