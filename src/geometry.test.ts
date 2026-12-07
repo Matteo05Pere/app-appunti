@@ -65,9 +65,20 @@ test('scarabocchio: lo zig-zag avanti e indietro sì, in ogni direzione', () => 
   expect(isScribble(zigzag(8, 70, Math.PI / 5))).toBe(true); // in diagonale
 });
 
+test('scarabocchio come lo fa una mano veloce: riccioli alle estremità, spirale stretta, poche passate', () => {
+  // zig-zag con un ricciolo a ogni inversione (la mano gira sempre dallo stesso lato)
+  expect(isScribble(sample((u) => {
+    const s = u * 6;
+    return [100 + 40 - 40 * Math.cos(Math.PI * s) + 6 * Math.cos(2 * Math.PI * s), 100 + s * 5 + 6 * Math.sin(2 * Math.PI * s)];
+  }))).toBe(true);
+  expect(isScribble(loops(3, 50, 4))).toBe(true); // avanti e indietro sulla stessa riga: una spirale schiacciata
+  expect(isScribble(zigzag(4))).toBe(true); // solo 4 passate
+});
+
 test('scarabocchio: cerchiare una parola, scrivere, tirare una riga no', () => {
   expect(isScribble(loops(3, 40, 40))).toBe(false); // cerchio ripassato 3 volte
   expect(isScribble(loops(3, 60, 15))).toBe(false); // ellisse schiacciata attorno a una parola
+  expect(isScribble(loops(1.2, 100, 15))).toBe(false); // un giro (e un pezzo) attorno a una parola lunga
   expect(isScribble(zigzag(3))).toBe(false); // solo due inversioni: una "N", non uno scarabocchio
   expect(isScribble(sample((u) => [100 + u * 200, 100 + u * 5]))).toBe(false); // riga
   // "mmmm" in corsivo: va sempre avanti, torna indietro solo di poco

@@ -12,6 +12,8 @@ const ERASER_PX = 12;
 /** Tocco a due o tre dita (annulla, ripeti): breve e quasi fermo, altrimenti è uno spostamento. */
 const TAP_MS = 300;
 const TAP_MOVE_PX = 10;
+/** Un dito che arriva entro questo tempo dall'ultimo movimento della Pencil è il palmo, non un dito. */
+const PALM_MS = 300;
 
 export interface EditorHost {
   back(folderId: string): void;
@@ -85,9 +87,10 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
   const fingers = new Map<number, XY>();
   /** Dita appoggiate dal primo all'ultimo: se restano ferme e poco, è un tocco a più dita. */
   let taps: { t: number; max: number; cancelled: boolean; starts: Map<number, XY> } | null = null;
+  let penAt = -Infinity; // ultimo evento della Pencil (anche sospesa sopra lo schermo, sugli iPad che la vedono)
   let loaded = true;
 
-  const setCam = (c: Camera) => { cam = clamp(c, lay.w, lay.h, viewport.w, viewport.h); schedule(true); };
+  const setCam = (c: Camera) => { cam = clamp(c, lay.w, lay.h, { ...viewport, top: top() }); schedule(true); };
   const docPoint = (e: { clientX: number; clientY: number }) => toPage(cam, { x: e.clientX, y: e.clientY });
   const local = (p: XY, q: Placed): XY => ({ x: p.x - q.x, y: p.y - q.y });
   const pointOf = (e: PointerEvent, q: Placed): Point => {
@@ -349,36 +352,51 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
   }
 
   // ---------- dita: spostare, zoomare, toccare per annullare ----------
-  let glide = { vx: 0, vy: 0, t: 0, raf: 0 };
-  const stopGlide = () => { cancelAnimationFrame(glide.raf); glide.raf = 0; };
-  function startGlide() {
-    if (Math.hypot(glide.vx, glide.vy) < 0.3) return;
+  let glideRaf = 0;
+  /** Dove stava la vista negli ultimi istanti dello spostamento a due dita: da qui la velocità al rilascio. */
+  let trail: { t: number; x: number; y: number; scale: number }[] = [];
+  const stopGlide = () => { cancelAnimationFrame(glideRaf); glideRaf = 0; };
+  /**
+   * Al rilascio la pagina prosegue per inerzia, solo se le dita stavano scorrendo (non zoomando) fino all'ultimo.
+   * La velocità si misura sull'ultimo decimo di secondo: le due dita dell'iPad arrivano nello stesso istante,
+   * e tra due eventi soli il tempo è quasi zero e la velocità esce enorme e a caso.
+   */
+  function fling(now: number) {
+    const a = trail[0], b = trail.at(-1);
+    if (!a || !b || now - b.t > 50 || b.t - a.t < 20 || Math.abs(b.scale / a.scale - 1) > 0.02) return;
+    let vx = (b.x - a.x) / (b.t - a.t), vy = (b.y - a.y) / (b.t - a.t);
+    if (Math.hypot(vx, vy) < 0.3) return;
     let last = performance.now();
-    const step = (now: number) => {
-      const dt = now - last;
-      last = now;
+    const step = (t: number) => {
+      const dt = t - last;
+      last = t;
       const decay = Math.pow(0.95, dt / 16);
-      glide.vx *= decay;
-      glide.vy *= decay;
-      setCam({ ...cam, x: cam.x + glide.vx * dt, y: cam.y + glide.vy * dt });
-      glide.raf = Math.hypot(glide.vx, glide.vy) > 0.02 ? requestAnimationFrame(step) : 0;
+      vx *= decay;
+      vy *= decay;
+      setCam({ ...cam, x: cam.x + vx * dt, y: cam.y + vy * dt });
+      glideRaf = Math.hypot(vx, vy) > 0.02 ? requestAnimationFrame(step) : 0;
     };
-    glide.raf = requestAnimationFrame(step);
+    glideRaf = requestAnimationFrame(step);
   }
 
   liveCanvas.addEventListener('pointerdown', (e) => {
     stopGlide();
     if (e.pointerType === 'touch') {
+      // Palmo: arriva mentre si scrive o subito dopo. Non entra fra le dita, quindi non sposta niente finché non si alza.
+      if (gesture || e.timeStamp - penAt < PALM_MS) return;
       const at = { x: e.clientX, y: e.clientY };
-      if (!fingers.size) taps = { t: e.timeStamp, max: 0, cancelled: !!gesture, starts: new Map() };
+      if (!fingers.size) taps = { t: e.timeStamp, max: 0, cancelled: false, starts: new Map() };
       fingers.set(e.pointerId, at);
       if (taps) { taps.starts.set(e.pointerId, at); taps.max = Math.max(taps.max, fingers.size); }
-      glide = { vx: 0, vy: 0, t: e.timeStamp, raf: 0 };
+      trail = [];
       return;
     }
     // Disegnano la Pencil e il mouse (prove dal portatile); il dito mai, così il palmo non lascia segni.
     if (!loaded || e.button !== 0 || (e.pointerType !== 'pen' && e.pointerType !== 'mouse')) return;
-    if (taps) taps.cancelled = true; // il palmo appoggiato mentre si scrive non è un tocco per annullare
+    if (e.pointerType === 'pen') penAt = e.timeStamp;
+    // Le dita già giù quando la Pencil tocca sono il palmo: da qui in poi non contano più, finché non si alzano.
+    fingers.clear();
+    taps = null;
     endGesture(); // un gesto rimasto aperto non deve bloccare la penna
     startGesture(e);
   });
@@ -393,12 +411,12 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
       if (taps && start && Math.hypot(at.x - start.x, at.y - start.y) > TAP_MOVE_PX) taps.cancelled = true;
       if (fingers.size !== 2 || gesture) return; // mentre la Pencil scrive, palmo e dita non spostano la pagina
       const [a1, b1] = [...fingers.values()];
-      const next = pinch(cam, before[0], before[1], a1, b1);
-      const dt = Math.max(1, e.timeStamp - glide.t);
-      glide = { vx: 0.7 * ((next.x - cam.x) / dt) + 0.3 * glide.vx, vy: 0.7 * ((next.y - cam.y) / dt) + 0.3 * glide.vy, t: e.timeStamp, raf: 0 };
-      setCam(next);
+      setCam(pinch(cam, before[0], before[1], a1, b1));
+      trail.push({ t: e.timeStamp, ...cam });
+      while (e.timeStamp - trail[0].t > 100) trail.shift();
       return;
     }
+    if (e.pointerType === 'pen') penAt = e.timeStamp;
     if (gesture?.id !== e.pointerId) return;
     // La Pencil campiona a 240 Hz: gli eventi intermedi arrivano solo qui.
     const events = e.getCoalescedEvents?.() ?? [];
@@ -409,7 +427,7 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
   const onUp = (e: PointerEvent) => {
     if (e.pointerType === 'touch') {
       if (!fingers.has(e.pointerId)) return;
-      if (fingers.size === 2 && !gesture && e.timeStamp - glide.t < 80) startGlide();
+      if (fingers.size === 2 && !gesture) fling(e.timeStamp);
       fingers.delete(e.pointerId);
       if (e.type === 'pointercancel' && taps) taps.cancelled = true;
       if (!fingers.size && taps) {
@@ -422,6 +440,7 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
       }
       return;
     }
+    if (e.pointerType === 'pen') penAt = e.timeStamp;
     if (gesture?.id === e.pointerId) endGesture(e); // anche su pointercancel (es. Scribble): l'inchiostro già scritto resta
   };
   liveCanvas.addEventListener('pointerup', onUp);

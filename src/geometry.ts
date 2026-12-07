@@ -94,9 +94,9 @@ export const round = (v: number) => Math.round(v * 100) / 100;
 const dist = (a: Point, b: Point) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
 /**
- * Scarabocchio per cancellare: almeno 4 inversioni avanti e indietro, con passate quasi dritte.
- * Un cerchio (o un'ellisse) ripassato attorno a una parola non lo è: gira sempre dallo stesso lato,
- * mentre nello zig-zag le curve a destra e a sinistra si compensano.
+ * Scarabocchio per cancellare: almeno 3 inversioni avanti e indietro, con passate quasi dritte e fitte,
+ * cioè vicine tra loro rispetto alla loro lunghezza (anche se la mano fa dei riccioli alle estremità).
+ * Un cerchio o un'ellisse attorno a una parola non lo è: andata e ritorno passano lontani, sopra e sotto la parola.
  */
 export function isScribble(points: readonly Point[]): boolean {
   const n = points.length;
@@ -108,13 +108,16 @@ export function isScribble(points: readonly Point[]): boolean {
   let sxx = 0, syy = 0, sxy = 0;
   for (const [x, y] of points) { sxx += (x - mx) ** 2; syy += (y - my) ** 2; sxy += (x - mx) * (y - my); }
   const th = Math.atan2(2 * sxy, sxx - syy) / 2;
-  const t = points.map(([x, y]) => (x - mx) * Math.cos(th) + (y - my) * Math.sin(th));
+  const cos = Math.cos(th), sin = Math.sin(th);
+  const t = points.map(([x, y]) => (x - mx) * cos + (y - my) * sin);
+  const across = points.map(([x, y]) => (y - my) * cos - (x - mx) * sin);
   let lo = Infinity, hi = -Infinity;
   for (const v of t) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
-  if (hi - lo < 6) return false;
+  const range = hi - lo;
+  if (range < 6) return false;
 
   // Inversioni con isteresi: contano solo i ritorni di almeno un terzo dell'ampiezza.
-  const amp = 0.35 * (hi - lo);
+  const amp = 0.35 * range;
   const knots = [0];
   let dir = 0, ext = 0;
   for (let i = 1; i < n; i++) {
@@ -129,26 +132,22 @@ export function isScribble(points: readonly Point[]): boolean {
     }
   }
   knots.push(n - 1);
-  if (knots.length < 6) return false;
+  if (knots.length < 5) return false;
 
-  // Le passate interne (non la prima e l'ultima, spesso a metà) devono essere quasi dritte.
+  // Passate interne (non la prima e l'ultima, spesso a metà): quasi dritte, e di ognuna dove passa a metà strada.
   let straight = 0;
+  const middles: number[] = [];
   for (let k = 1; k < knots.length - 2; k++) {
+    const a = knots[k], b = knots[k + 1];
     let len = 0;
-    for (let i = knots[k] + 1; i <= knots[k + 1]; i++) len += dist(points[i - 1], points[i]);
-    if (dist(points[knots[k]], points[knots[k + 1]]) >= 0.75 * len) straight++;
+    for (let i = a + 1; i <= b; i++) len += dist(points[i - 1], points[i]);
+    if (dist(points[a], points[b]) >= 0.6 * len) straight++;
+    const half = (t[a] + t[b]) / 2;
+    let mid = a;
+    for (let i = a; i <= b; i++) if (Math.abs(t[i] - half) < Math.abs(t[mid] - half)) mid = i;
+    middles.push(across[mid]);
   }
-  if (straight < 0.75 * (knots.length - 3)) return false;
-
-  let turning = 0;
-  let prev: [number, number] | null = null;
-  let last = points[0];
-  for (const p of points) {
-    const dx = p[0] - last[0], dy = p[1] - last[1];
-    if (Math.hypot(dx, dy) < 1.5) continue;
-    if (prev) turning += Math.atan2(prev[0] * dy - prev[1] * dx, prev[0] * dx + prev[1] * dy);
-    prev = [dx, dy];
-    last = p;
-  }
-  return Math.abs(turning) < (300 * Math.PI) / 180;
+  if (straight < 0.75 * middles.length) return false;
+  const gaps = middles.slice(1).map((v, i) => Math.abs(v - middles[i])).sort((a, b) => a - b);
+  return gaps[Math.floor(gaps.length / 2)] < 0.2 * range;
 }

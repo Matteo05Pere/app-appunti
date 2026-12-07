@@ -10,11 +10,32 @@ test('fitWidth centra il documento in larghezza e parte dall\'alto', () => {
   expect(595 * c.scale).toBeLessThan(1000);
 });
 
-test('clamp non lascia uscire il documento dallo schermo, ma non tocca una vista valida', () => {
-  const ok: Camera = { x: 20, y: -300, scale: 2 };
-  expect(clamp(ok, 400, 2000, 1000, 800)).toEqual(ok);
-  const lost = clamp({ x: 5000, y: -99999, scale: 2 }, 400, 2000, 1000, 800);
-  expect(lost).toEqual({ x: 500, y: 400 - 4000, scale: 2 });
+const screen = { w: 1000, h: 800, top: 70 };
+
+test('clamp non tocca una vista valida (zoomata, dentro i bordi)', () => {
+  const ok: Camera = { x: -200, y: -1000, scale: 3 };
+  expect(clamp(ok, 600, 2000, screen)).toEqual(ok);
+});
+
+test('alla misura di partenza la pagina è centrata e non scappa di lato', () => {
+  const fit = fitWidth(600, 1000, 70);
+  expect(clamp({ ...fit, x: fit.x + 300 }, 600, 2000, screen).x).toBeCloseTo(fit.x);
+  expect(clamp({ ...fit, x: fit.x - 300 }, 600, 2000, screen).x).toBeCloseTo(fit.x);
+  // più piccola non si può: torna alla misura di partenza, centrata
+  const small = clamp({ x: 500, y: 300, scale: 0.4 }, 600, 2000, screen);
+  expect(small.scale).toBeCloseTo(fit.scale);
+  expect(small.x).toBeCloseTo(fit.x);
+});
+
+test('sopra si ferma sotto la barra, sotto al fondo dello schermo; il quaderno corto resta in alto', () => {
+  const fit = fitWidth(600, 1000, 70);
+  expect(clamp({ ...fit, y: 900 }, 600, 2000, screen).y).toBe(70);
+  expect(clamp({ ...fit, y: -99999 }, 600, 2000, screen).y).toBeCloseTo(800 - 30 - 2000 * fit.scale);
+  expect(clamp({ ...fit, y: -500 }, 600, 300, screen).y).toBe(70);
+});
+
+test('zoom al massimo 4 volte la misura di partenza', () => {
+  expect(clamp({ x: 0, y: 0, scale: 100 }, 600, 2000, screen).scale).toBeCloseTo(fitWidth(600, 1000, 70).scale * 4);
 });
 
 test('allargare le dita raddoppia lo zoom e tiene fermo il punto sotto il centro', () => {
@@ -33,9 +54,8 @@ test('spostare due dita insieme sposta la pagina senza zoom', () => {
   expect(next).toEqual({ x: 40, y: 25, scale: 2 });
 });
 
-test('lo zoom resta nei limiti e due dita sovrapposte non rompono la camera', () => {
+test('due dita sovrapposte non rompono la camera', () => {
   const c: Camera = { x: 0, y: 0, scale: 1 };
-  expect(pinch(c, { x: 0, y: 0 }, { x: 1, y: 0 }, { x: 0, y: 0 }, { x: 1000, y: 0 }).scale).toBe(8);
   expect(pinch(c, { x: 0, y: 0 }, { x: 0, y: 0 }, { x: 5, y: 5 }, { x: 5, y: 5 }).scale).toBe(1);
 });
 
