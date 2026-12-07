@@ -1,0 +1,54 @@
+html, body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #d6d6db;
+  overscroll-behavior: none;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  font-family: system-ui, sans-serif;
+}
+
+canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+
+.toolbar {
+  position: fixed;
+  top: max(12px, env(safe-area-inset-top));
+  right: 12px;
+  display: flex;
+  gap: 8px;
+}
+
+.toolbar button {
+  width: 48px;
+  height: 48px;
+  font-size: 24px;
+  border: none;
+  border-radius: 12px;
+  background: #fffe;
+  color: #1c1c1e;
+  box-shadow: 0 1px 4px #0003;
+  touch-action: manipulation;
+}
+
+.toolbar button:disabled { opacity: 0.35; }
+.toolbar button:focus-visible { outline: 3px solid #0a84ff; }
+
+#error {
+  position: fixed;
+  bottom: 12px;
+  left: 12px;
+  right: 12px;
+  padding: 12px;
+  border-radius: 8px;
+  background: #b00020;
+  color: #fff;
+}

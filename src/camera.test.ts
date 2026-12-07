@@ -1,0 +1,35 @@
+import { expect, test } from 'vitest';
+import { fit, pinch, toPage, type Camera } from './camera';
+
+const toScreen = (c: Camera, p: { x: number; y: number }) => ({ x: p.x * c.scale + c.x, y: p.y * c.scale + c.y });
+
+test('fit centra la pagina dentro lo schermo', () => {
+  const c = fit(595, 842, 1000, 1000);
+  const topLeft = toScreen(c, { x: 0, y: 0 });
+  const bottomRight = toScreen(c, { x: 595, y: 842 });
+  expect(topLeft.x + bottomRight.x).toBeCloseTo(1000);
+  expect(topLeft.y).toBeGreaterThan(0);
+  expect(bottomRight.y).toBeLessThan(1000);
+});
+
+test('allargare le dita raddoppia lo zoom e tiene fermo il punto sotto il centro', () => {
+  const c: Camera = { x: 30, y: -20, scale: 1.5 };
+  const under = toPage(c, { x: 200, y: 300 });
+  const next = pinch(c, { x: 150, y: 300 }, { x: 250, y: 300 }, { x: 100, y: 300 }, { x: 300, y: 300 });
+  expect(next.scale).toBeCloseTo(3);
+  const p = toScreen(next, under);
+  expect(p.x).toBeCloseTo(200);
+  expect(p.y).toBeCloseTo(300);
+});
+
+test('spostare due dita insieme sposta la pagina senza zoom', () => {
+  const c: Camera = { x: 0, y: 0, scale: 2 };
+  const next = pinch(c, { x: 0, y: 0 }, { x: 100, y: 0 }, { x: 40, y: 25 }, { x: 140, y: 25 });
+  expect(next).toEqual({ x: 40, y: 25, scale: 2 });
+});
+
+test('lo zoom resta nei limiti e due dita sovrapposte non rompono la camera', () => {
+  const c: Camera = { x: 0, y: 0, scale: 1 };
+  expect(pinch(c, { x: 0, y: 0 }, { x: 1, y: 0 }, { x: 0, y: 0 }, { x: 1000, y: 0 }).scale).toBe(8);
+  expect(pinch(c, { x: 0, y: 0 }, { x: 0, y: 0 }, { x: 5, y: 5 }, { x: 5, y: 5 }).scale).toBe(1);
+});

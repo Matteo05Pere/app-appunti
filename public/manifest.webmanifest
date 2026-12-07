@@ -1,0 +1,9 @@
+{
+  "name": "Appunti",
+  "short_name": "Appunti",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#d6d6db",
+  "theme_color": "#d6d6db",
+  "icons": [{ "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}
