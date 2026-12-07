@@ -3,7 +3,9 @@ name: Pubblica
 on:
   push:
     branches: [main]
+  workflow_dispatch: # per ripubblicare a mano dalla scheda Actions
 permissions:
+  actions: read # deploy-pages legge l'artifact caricato prima
   contents: read
   pages: write
   id-token: write
@@ -25,8 +27,8 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: dist
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
