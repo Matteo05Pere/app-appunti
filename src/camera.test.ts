@@ -1,15 +1,20 @@
 import { expect, test } from 'vitest';
-import { fit, pinch, recenter, toPage, type Camera } from './camera';
+import { clamp, fitWidth, pinch, recenter, toPage, type Camera } from './camera';
 
 const toScreen = (c: Camera, p: { x: number; y: number }) => ({ x: p.x * c.scale + c.x, y: p.y * c.scale + c.y });
 
-test('fit centra la pagina dentro lo schermo', () => {
-  const c = fit(595, 842, 1000, 1000);
-  const topLeft = toScreen(c, { x: 0, y: 0 });
-  const bottomRight = toScreen(c, { x: 595, y: 842 });
-  expect(topLeft.x + bottomRight.x).toBeCloseTo(1000);
-  expect(topLeft.y).toBeGreaterThan(0);
-  expect(bottomRight.y).toBeLessThan(1000);
+test('fitWidth centra il documento in larghezza e parte dall\'alto', () => {
+  const c = fitWidth(595, 1000, 70);
+  expect(c.x + (c.x + 595 * c.scale)).toBeCloseTo(1000);
+  expect(c.y).toBe(70);
+  expect(595 * c.scale).toBeLessThan(1000);
+});
+
+test('clamp non lascia uscire il documento dallo schermo, ma non tocca una vista valida', () => {
+  const ok: Camera = { x: 20, y: -300, scale: 2 };
+  expect(clamp(ok, 400, 2000, 1000, 800)).toEqual(ok);
+  const lost = clamp({ x: 5000, y: -99999, scale: 2 }, 400, 2000, 1000, 800);
+  expect(lost).toEqual({ x: 500, y: 400 - 4000, scale: 2 });
 });
 
 test('allargare le dita raddoppia lo zoom e tiene fermo il punto sotto il centro', () => {

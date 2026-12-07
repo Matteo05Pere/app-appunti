@@ -1,25 +1,28 @@
-import { getStroke } from 'perfect-freehand';
-import type { Camera } from './camera';
-import type { Point, Stroke } from './store';
+import type { Camera, XY } from './camera';
+import type { Box, Placed } from './geometry';
+import { HIGHLIGHTER_ALPHA, outline, paintOrder, strokeOutline } from './ink';
+import { PAPER_DOT, PAPER_LINE, paper } from './paper';
+import type { Background, PageRec, Point, Stroke, Tool } from './store';
 
-/** A4 in punti PDF, così l'export PDF userà le stesse coordinate. */
-export const A4 = { w: 595, h: 842 };
-const GRID = (72 / 25.4) * 5; // quadretto da 5 mm
+const DESK = '#d6d6db';
 
-const FREEHAND = { thinning: 0.6, smoothing: 0.5, streamline: 0.5, simulatePressure: false };
-
-function strokePath(points: Point[], size: number, last: boolean): Path2D {
+const toPath = (poly: number[][]) => {
   const path = new Path2D();
-  getStroke(points, { ...FREEHAND, size, last }).forEach(([x, y], i) => (i ? path.lineTo(x, y) : path.moveTo(x, y)));
+  poly.forEach(([x, y], i) => (i ? path.lineTo(x, y) : path.moveTo(x, y)));
   path.closePath();
   return path;
-}
-
+};
 const paths = new WeakMap<Stroke, Path2D>();
 function pathOf(s: Stroke) {
   let p = paths.get(s);
-  if (!p) paths.set(s, (p = strokePath(s.points, s.size, true)));
+  if (!p) paths.set(s, (p = toPath(strokeOutline(s))));
   return p;
+}
+
+function fillStroke(ctx: CanvasRenderingContext2D, s: Stroke) {
+  ctx.globalAlpha = s.tool === 'highlighter' ? HIGHLIGHTER_ALPHA : 1;
+  ctx.fillStyle = s.color;
+  ctx.fill(pathOf(s));
 }
 
 export function resize(ctx: CanvasRenderingContext2D) {
@@ -28,51 +31,142 @@ export function resize(ctx: CanvasRenderingContext2D) {
   c.height = Math.round(c.clientHeight * devicePixelRatio);
 }
 
-/** Passa alle coordinate della pagina, ritagliando sul foglio. */
-function enterPage(ctx: CanvasRenderingContext2D, cam: Camera) {
+/** Passa alle coordinate della pagina q (punti PDF, origine in alto a sinistra). */
+function enterPage(ctx: CanvasRenderingContext2D, cam: Camera, q: Placed) {
   const d = devicePixelRatio;
-  ctx.setTransform(d * cam.scale, 0, 0, d * cam.scale, d * cam.x, d * cam.y);
+  ctx.setTransform(d * cam.scale, 0, 0, d * cam.scale, d * (cam.x + q.x * cam.scale), d * (cam.y + q.y * cam.scale));
+}
+
+const visible = (q: Placed, view: Box) =>
+  q.y < view.y + view.h && q.y + q.page.h > view.y && q.x < view.x + view.w && q.x + q.page.w > view.x;
+
+export interface PageLayer {
+  placed: Placed[];
+  /** Zona del documento inquadrata dallo schermo. */
+  view: Box;
+  background: Background;
+  strokesOf: (pageId: string) => Stroke[];
+  /** Tratti da non disegnare qui (gomma in corso, selezione del lazo: stanno sul canvas live). */
+  hidden: Set<number>;
+  pdfImage: (page: PageRec) => CanvasImageSource | undefined;
+}
+
+export function drawPages(ctx: CanvasRenderingContext2D, cam: Camera, layer: PageLayer) {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = DESK;
+  ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+  for (const q of layer.placed) {
+    if (!visible(q, layer.view)) continue;
+    const { w, h } = q.page;
+    ctx.save();
+    enterPage(ctx, cam, q);
+    ctx.fillStyle = '#0000001a';
+    ctx.fillRect(1, 2, w, h);
+    ctx.beginPath();
+    ctx.rect(0, 0, w, h);
+    ctx.clip();
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, w, h);
+    const img = q.page.pdf && layer.pdfImage(q.page);
+    if (img) ctx.drawImage(img, 0, 0, w, h);
+    else if (!q.page.pdf) drawPaper(ctx, layer.background, w, h);
+    for (const s of paintOrder(layer.strokesOf(q.page.id))) if (!layer.hidden.has(s.id)) fillStroke(ctx, s);
+    ctx.restore();
+  }
+}
+
+function drawPaper(ctx: CanvasRenderingContext2D, bg: Background, w: number, h: number) {
+  const { lines, dots } = paper(bg, w, h);
   ctx.beginPath();
-  ctx.rect(0, 0, A4.w, A4.h);
+  for (const [x1, y1, x2, y2] of lines) { ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); }
+  ctx.strokeStyle = PAPER_LINE;
+  ctx.lineWidth = 0.4;
+  ctx.stroke();
+  ctx.fillStyle = PAPER_DOT;
+  for (const [x, y] of dots) ctx.fillRect(x - 0.5, y - 0.5, 1, 1);
+}
+
+export interface Live {
+  ink?: { q: Placed; tool: Tool; color: string; size: number; points: Point[] };
+  lasso?: { q: Placed; poly: XY[] };
+  selection?: { q: Placed; strokes: Stroke[]; box: Box; dx: number; dy: number; k: number };
+  eraser?: { at: XY; r: number };
+}
+
+export function drawLive(ctx: CanvasRenderingContext2D, cam: Camera, live: Live) {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+  const { ink, lasso, selection, eraser } = live;
+  if (ink) {
+    ctx.save();
+    enterPage(ctx, cam, ink.q);
+    clipPage(ctx, ink.q.page);
+    ctx.globalAlpha = ink.tool === 'highlighter' ? HIGHLIGHTER_ALPHA : 1;
+    ctx.fillStyle = ink.color;
+    ctx.fill(toPath(outline(ink.tool, ink.size, ink.points, false)));
+    ctx.restore();
+  }
+  if (lasso) {
+    ctx.save();
+    enterPage(ctx, cam, lasso.q);
+    ctx.beginPath();
+    lasso.poly.forEach(({ x, y }, i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    dashed(ctx, cam);
+    ctx.restore();
+  }
+  if (selection) {
+    const { q, box, dx, dy, k } = selection;
+    ctx.save();
+    enterPage(ctx, cam, q);
+    clipPage(ctx, q.page);
+    // Durante il trascinamento si sposta solo l'immagine dei tratti; i punti cambiano al rilascio.
+    ctx.translate(box.x + dx, box.y + dy);
+    ctx.scale(k, k);
+    ctx.translate(-box.x, -box.y);
+    for (const s of paintOrder(selection.strokes)) fillStroke(ctx, s);
+    ctx.restore();
+    ctx.save();
+    enterPage(ctx, cam, q);
+    const b = selectionBox(selection);
+    ctx.beginPath();
+    ctx.rect(b.x, b.y, b.w, b.h);
+    dashed(ctx, cam);
+    ctx.beginPath();
+    ctx.arc(b.x + b.w, b.y + b.h, HANDLE_RADIUS / cam.scale, 0, Math.PI * 2);
+    ctx.fillStyle = '#0a84ff';
+    ctx.fill();
+    ctx.restore();
+  }
+  if (eraser) {
+    const d = devicePixelRatio;
+    ctx.setTransform(d, 0, 0, d, 0, 0);
+    ctx.beginPath();
+    ctx.arc(eraser.at.x, eraser.at.y, eraser.r, 0, Math.PI * 2);
+    ctx.strokeStyle = '#0009';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+}
+
+/** Raggio sullo schermo della maniglia per ridimensionare la selezione. */
+export const HANDLE_RADIUS = 9;
+export const SELECTION_PAD = 6;
+
+/** Rettangolo della selezione in coordinate della pagina, già spostato e scalato. */
+export function selectionBox(sel: { box: Box; dx: number; dy: number; k: number }): Box {
+  const { box, dx, dy, k } = sel;
+  return { x: box.x + dx - SELECTION_PAD, y: box.y + dy - SELECTION_PAD, w: box.w * k + 2 * SELECTION_PAD, h: box.h * k + 2 * SELECTION_PAD };
+}
+
+function clipPage(ctx: CanvasRenderingContext2D, page: PageRec) {
+  ctx.beginPath();
+  ctx.rect(0, 0, page.w, page.h);
   ctx.clip();
 }
 
-function clear(ctx: CanvasRenderingContext2D, background?: string) {
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  if (!background) return ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
-  ctx.fillStyle = background;
-  ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
-}
-
-export function drawPage(ctx: CanvasRenderingContext2D, cam: Camera, strokes: Stroke[]) {
-  ctx.save();
-  clear(ctx, '#d6d6db');
-  enterPage(ctx, cam);
-  ctx.fillStyle = '#fff';
-  ctx.fillRect(0, 0, A4.w, A4.h);
-  ctx.beginPath();
-  for (let x = GRID; x < A4.w; x += GRID) { ctx.moveTo(x, 0); ctx.lineTo(x, A4.h); }
-  for (let y = GRID; y < A4.h; y += GRID) { ctx.moveTo(0, y); ctx.lineTo(A4.w, y); }
-  ctx.strokeStyle = '#c5d8ec';
-  ctx.lineWidth = 0.4;
+function dashed(ctx: CanvasRenderingContext2D, cam: Camera) {
+  ctx.lineWidth = 1.5 / cam.scale;
+  ctx.setLineDash([6 / cam.scale, 4 / cam.scale]);
+  ctx.strokeStyle = '#0a84ff';
   ctx.stroke();
-  for (const s of strokes) { ctx.fillStyle = s.color; ctx.fill(pathOf(s)); }
-  ctx.restore();
-}
-
-/** Aggiunge un tratto finito senza ridisegnare la pagina. */
-export function drawStroke(ctx: CanvasRenderingContext2D, cam: Camera, s: Stroke) {
-  ctx.save();
-  enterPage(ctx, cam);
-  ctx.fillStyle = s.color;
-  ctx.fill(pathOf(s));
-  ctx.restore();
-}
-
-export function drawLive(ctx: CanvasRenderingContext2D, cam: Camera, points: Point[], size: number, color: string) {
-  ctx.save();
-  clear(ctx);
-  enterPage(ctx, cam);
-  if (points.length) { ctx.fillStyle = color; ctx.fill(strokePath(points, size, false)); }
-  ctx.restore();
 }

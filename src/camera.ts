@@ -7,10 +7,16 @@ const MAX_SCALE = 8;
 
 export const toPage = (c: Camera, s: XY): XY => ({ x: (s.x - c.x) / c.scale, y: (s.y - c.y) / c.scale });
 
-/** Inquadra una pagina w×h al centro dello schermo con un piccolo margine. */
-export function fit(w: number, h: number, screenW: number, screenH: number): Camera {
-  const scale = Math.min(screenW / w, screenH / h) * 0.95;
-  return { scale, x: (screenW - w * scale) / 2, y: (screenH - h * scale) / 2 };
+/** Inquadra il documento largo `docW` sulla larghezza dello schermo, a partire dall'alto. */
+export function fitWidth(docW: number, screenW: number, top: number): Camera {
+  const scale = Math.min(MAX_SCALE, (screenW * 0.94) / docW);
+  return { scale, x: (screenW - docW * scale) / 2, y: top };
+}
+
+/** Il documento deve sempre attraversare il centro dello schermo: non si perde mai fuori vista. */
+export function clamp(c: Camera, docW: number, docH: number, screenW: number, screenH: number): Camera {
+  const lim = (v: number, size: number, screen: number) => Math.min(screen / 2, Math.max(screen / 2 - size * c.scale, v));
+  return { scale: c.scale, x: lim(c.x, docW, screenW), y: lim(c.y, docH, screenH) };
 }
 
 /** Due dita passano da (a0, b0) a (a1, b1): il punto della pagina sotto il loro centro resta sotto il centro. */

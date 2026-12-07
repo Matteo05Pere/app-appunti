@@ -1,0 +1,121 @@
+import type { Background, Notebook, NotesDB, PageRec, Stroke } from './store';
+
+/**
+ * Una modifica annullabile: toglie `before`, mette `after`.
+ * Tratto nuovo: before=[], after=[s]. Gomma: before=[s], after=[]. Lazo: stessi id, punti nuovi.
+ * `page`: pagina aggiunta da questa operazione.
+ */
+export interface Op { before: Stroke[]; after: Stroke[]; page?: PageRec }
+
+/** Un quaderno aperto: pagine e tratti in memoria, ogni modifica scritta subito su IndexedDB. */
+export class Doc {
+  readonly db: NotesDB;
+  notebook: Notebook;
+  pages: PageRec[];
+  /** Tratti per pagina, in ordine di id: è l'ordine in cui si disegnano. */
+  strokes = new Map<string, Stroke[]>();
+  // Le scritture vanno in coda: devono arrivare al database nell'ordine in cui le fa l'utente.
+  saved: Promise<void> = Promise.resolve();
+  private done: Op[] = [];
+  private undone: Op[] = [];
+  private nextId: number;
+  private onError: (e: unknown) => void;
+
+  private constructor(db: NotesDB, notebook: Notebook, pages: PageRec[], strokes: Stroke[], nextId: number, onError: (e: unknown) => void) {
+    this.db = db;
+    this.notebook = notebook;
+    this.pages = pages;
+    this.nextId = nextId;
+    this.onError = onError;
+    for (const p of pages) this.strokes.set(p.id, []);
+    for (const s of strokes) this.strokes.get(s.pageId)?.push(s);
+  }
+
+  // shortcut: carica tutti i tratti del quaderno insieme; se quaderni da centinaia di pagine diventano lenti, caricare per pagina visibile.
+  static async open(db: NotesDB, notebookId: string, onError: (e: unknown) => void = console.error): Promise<Doc | undefined> {
+    return db.transaction('r', db.notebooks, db.pages, db.strokes, async () => {
+      const notebook = await db.notebooks.get(notebookId);
+      if (!notebook) return undefined;
+      const pages = await db.pages.where('notebookId').equals(notebookId).sortBy('index');
+      const strokes = await db.strokes.where('pageId').anyOf(pages.map((p) => p.id)).sortBy('id');
+      const lastId = (await db.strokes.orderBy('id').lastKey()) as number | undefined;
+      return new Doc(db, notebook, pages, strokes, (lastId ?? 0) + 1, onError);
+    });
+  }
+
+  get canUndo() { return this.done.length > 0; }
+  get canRedo() { return this.undone.length > 0; }
+
+  /** Id per un tratto nuovo: crescente, così i tratti nuovi finiscono sopra. */
+  newStrokeId() { return this.nextId++; }
+
+  commit(op: Op) {
+    this.apply(op, true);
+    this.done.push(op);
+    this.undone = [];
+  }
+
+  undo() {
+    const op = this.done.pop();
+    if (!op) return;
+    this.apply(op, false);
+    this.undone.push(op);
+  }
+
+  redo() {
+    const op = this.undone.pop();
+    if (!op) return;
+    this.apply(op, true);
+    this.done.push(op);
+  }
+
+  setBackground(background: Background) {
+    this.notebook = { ...this.notebook, background };
+    const id = this.notebook.id;
+    this.queue(() => this.db.notebooks.update(id, { background }));
+  }
+
+  setTitle(title: string) {
+    this.notebook = { ...this.notebook, title };
+    const id = this.notebook.id;
+    this.queue(() => this.db.notebooks.update(id, { title }));
+  }
+
+  private apply(op: Op, forward: boolean) {
+    const [remove, add] = forward ? [op.before, op.after] : [op.after, op.before];
+    if (op.page && forward) {
+      this.pages.push(op.page);
+      this.strokes.set(op.page.id, []);
+    }
+    for (const s of remove) {
+      const list = this.strokes.get(s.pageId)!;
+      list.splice(list.findIndex((t) => t.id === s.id), 1);
+    }
+    for (const s of add) {
+      const list = this.strokes.get(s.pageId)!;
+      const i = list.findIndex((t) => t.id > s.id);
+      list.splice(i < 0 ? list.length : i, 0, s);
+    }
+    if (op.page && !forward) {
+      this.pages.splice(this.pages.indexOf(op.page), 1);
+      this.strokes.delete(op.page.id);
+    }
+
+    const { db } = this;
+    const notebookId = this.notebook.id;
+    const page = op.page;
+    const addedIds = new Set(add.map((s) => s.id));
+    const deleted = remove.map((s) => s.id).filter((id) => !addedIds.has(id));
+    this.queue(() => db.transaction('rw', db.strokes, db.pages, db.notebooks, async () => {
+      if (page && forward) await db.pages.add(page);
+      await db.strokes.bulkDelete(deleted);
+      await db.strokes.bulkPut(add);
+      if (page && !forward) await db.pages.delete(page.id);
+      await db.notebooks.update(notebookId, { updatedAt: Date.now() });
+    }));
+  }
+
+  private queue(fn: () => Promise<unknown>) {
+    this.saved = this.saved.then(fn).then(() => {}, this.onError);
+  }
+}

@@ -9,6 +9,11 @@ export default defineConfig(({ command, isPreview }) => ({
       // La nuova versione si attiva alla riapertura: mai un ricaricamento mentre si scrive.
       registerType: 'autoUpdate',
       includeAssets: ['icon.svg', 'icon-180.png'],
+      workbox: {
+        // Anche il worker di pdf.js (.mjs), così import e sfondi PDF funzionano offline.
+        globPatterns: ['**/*.{js,mjs,css,html,svg,png}'],
+        maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
+      },
       manifest: {
         name: 'Appunti',
         lang: 'it',
