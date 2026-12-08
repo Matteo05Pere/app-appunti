@@ -4,7 +4,6 @@ import { alphaOf, inkColor, outline, paintOrder, strokeOutline } from './ink';
 import { paper, paperColors } from './paper';
 import type { Background, PageRec, Point, Stroke, Tool } from './store';
 
-const DESK = '#d6d6db';
 
 const toPath = (poly: number[][]) => {
   const path = new Path2D();
@@ -57,8 +56,7 @@ export interface PageLayer {
 
 export function drawPages(ctx: CanvasRenderingContext2D, cam: Camera, layer: PageLayer) {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.fillStyle = DESK;
-  ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+  ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height); // il piano di lavoro è lo sfondo CSS (--desk)
   for (const q of layer.placed) {
     if (!visible(q, layer.view)) continue;
     const { w, h } = q.page;

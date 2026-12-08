@@ -11,6 +11,15 @@ export interface LibraryHost {
 }
 
 
+/** "1 quaderno", "3 quaderni". */
+const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+/** Pulsante a pillola con icona e testo. */
+function pill(icon: string, label: string) {
+  const b = h('button', { type: 'button', class: 'pillbtn' }, label);
+  b.insertAdjacentHTML('afterbegin', icon); // icone fisse di ui.ts
+  return b;
+}
+
 const dateFmt = new Intl.DateTimeFormat('it', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
 /** Schermata iniziale: cartelle e quaderni. `folderId` = ROOT per la cima. */
@@ -25,19 +34,21 @@ export async function openLibrary(root: HTMLElement, db: NotesDB, folderId: stri
   const zipInput = h('input', { type: 'file', accept: 'application/zip,.zip', hidden: '' });
   zipInput.addEventListener('change', () => { const f = zipInput.files?.[0]; if (f) host.restore(f); });
 
-  const newNotebook = h('button', { type: 'button', class: 'primary' }, '+ Quaderno');
+  // "Nuovo quaderno" è il primo posto della griglia, dove poi comparirà il quaderno.
+  const newNotebook = h('button', { type: 'button', class: 'card-open' }, h('div', { class: 'cover new' }), h('div', { class: 'name new' }, 'Nuovo quaderno'));
+  newNotebook.querySelector('.cover')!.innerHTML = icons.plus;
   newNotebook.addEventListener('click', async () => {
     const fields = await notebookForm('Nuovo quaderno', 'Crea', { title: `Quaderno ${notebooks.length + 1}`, color: COVERS[notebooks.length % COVERS.length], background: 'grid' });
     if (fields) host.open(await createNotebook(db, { ...fields, folderId }));
   });
-  const importBtn = h('button', { type: 'button' }, 'Importa PDF');
+  const importBtn = pill(icons.download, 'Importa PDF');
   importBtn.addEventListener('click', () => pdfInput.click());
-  const newFolder = h('button', { type: 'button' }, '+ Cartella');
+  const newFolder = pill(icons.folder, 'Nuova cartella');
   newFolder.addEventListener('click', async () => {
     const name = await askText('Nuova cartella', '', 'Crea');
     if (name) { await db.folders.add({ id: newId(), name }); rerender(); }
   });
-  const moreBtn = iconButton(icons.more, 'Backup');
+  const moreBtn = iconButton(icons.more, 'Backup', { class: 'icon pillbtn' });
   moreBtn.addEventListener('click', async () => {
     const choice = await askChoice('Backup', [
       { value: 'save', label: 'Salva un backup di tutti i quaderni' },
@@ -47,21 +58,25 @@ export async function openLibrary(root: HTMLElement, db: NotesDB, folderId: stri
     if (choice === 'restore') zipInput.click();
   });
 
+  const here = notebooks.filter((n) => n.folderId === folderId).sort((a, b) => b.updatedAt - a.updatedAt);
   const back = iconButton(icons.back, 'Tutti i quaderni');
   back.addEventListener('click', () => host.openFolder(ROOT));
   const header = h('header', { class: 'lib-header' },
-    ...(folder ? [back] : []),
-    h('h1', {}, folder ? folder.name : 'Appunti'),
-    h('div', { class: 'lib-actions' }, newNotebook, importBtn, ...(folder ? [] : [newFolder]), moreBtn),
+    h('div', { class: 'lib-title' }, ...(folder ? [back] : []),
+      h('div', {}, h('h1', {}, folder ? folder.name : 'Appunti'),
+        h('div', { class: 'lib-sub' }, folder
+          ? count(here.length, 'quaderno', 'quaderni')
+          : [count(notebooks.length, 'quaderno', 'quaderni'), folders.length ? count(folders.length, 'cartella', 'cartelle') : ''].filter(Boolean).join(', ')))),
+    h('div', { class: 'lib-actions' }, importBtn, ...(folder ? [] : [newFolder]), moreBtn),
     pdfInput, zipInput);
 
-  const cards: HTMLElement[] = [];
+  const folderCards: HTMLElement[] = [];
   if (!folder) {
     for (const f of [...folders].sort((a, b) => a.name.localeCompare(b.name, 'it'))) {
-      const count = notebooks.filter((n) => n.folderId === f.id).length;
-      const open = h('button', { type: 'button', class: 'card-open' },
-        h('div', { class: 'cover folder' }), h('div', { class: 'name' }, f.name), h('div', { class: 'meta' }, `${count} quaderni`));
-      open.querySelector('.cover')!.innerHTML = icons.folder;
+      const icon = h('span', { class: 'folder-icon' });
+      icon.innerHTML = icons.folder;
+      const open = h('button', { type: 'button', class: 'folder-open' }, icon,
+        h('div', {}, h('div', { class: 'name' }, f.name), h('div', { class: 'meta' }, count(notebooks.filter((n) => n.folderId === f.id).length, 'quaderno', 'quaderni'))));
       open.addEventListener('click', () => host.openFolder(f.id));
       const menu = iconButton(icons.more, `Opzioni di ${f.name}`, { class: 'icon card-menu' });
       menu.addEventListener('click', async () => {
@@ -76,11 +91,11 @@ export async function openLibrary(root: HTMLElement, db: NotesDB, folderId: stri
         }
         rerender();
       });
-      cards.push(h('div', { class: 'card' }, open, menu));
+      folderCards.push(h('div', { class: 'folder-card' }, open, menu));
     }
   }
 
-  const here = notebooks.filter((n) => n.folderId === folderId).sort((a, b) => b.updatedAt - a.updatedAt);
+  const cards: HTMLElement[] = [h('div', { class: 'card' }, newNotebook)];
   for (const n of here) {
     const cover = h('div', { class: 'cover' }, h('span', {}, n.title));
     cover.style.setProperty('--c', n.color);
@@ -92,10 +107,14 @@ export async function openLibrary(root: HTMLElement, db: NotesDB, folderId: stri
     cards.push(h('div', { class: 'card' }, open, menu));
   }
 
-  const empty = h('p', { class: 'empty' }, folder
-    ? 'Questa cartella è vuota. Crea un quaderno o importa un PDF.'
-    : 'Nessun quaderno. Crea il primo con "+ Quaderno", oppure importa le slide con "Importa PDF".');
-  root.replaceChildren(h('div', { class: 'library' }, header, cards.length ? h('div', { class: 'grid' }, ...cards) : empty));
+  const section = (title: string | null, ...content: Node[]) =>
+    h('section', { class: 'lib-section' }, ...(title ? [h('h2', {}, title)] : []), ...content);
+  const empty = here.length ? [] : [h('p', { class: 'empty' }, folder
+    ? 'Questa cartella è vuota: crea un quaderno o importa un PDF.'
+    : 'Crea il primo quaderno, oppure importa le slide di una lezione con «Importa PDF».')];
+  root.replaceChildren(h('div', { class: 'library' }, header,
+    ...(folderCards.length ? [section('Cartelle', h('div', { class: 'folders' }, ...folderCards))] : []),
+    section(folderCards.length ? 'Quaderni' : null, h('div', { class: 'grid' }, ...cards), ...empty)));
   return () => root.replaceChildren();
 }
 

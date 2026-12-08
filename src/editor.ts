@@ -63,7 +63,7 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
   });
 
   const selDelete = iconButton(icons.trash, 'Elimina selezione');
-  const selbar = h('div', { class: 'selbar', hidden: '' });
+  const selbar = h('div', { class: 'selbar glass', hidden: '' });
   /** Selezione di soli evidenziatori: colori dell'evidenziatore; altrimenti quelli della penna, che cambiano solo i tratti a penna. */
   function fillSelbar(strokes: Stroke[]) {
     const tool: Tool = strokes.every((s) => s.tool === 'highlighter') ? 'highlighter' : 'pen';
@@ -75,7 +75,8 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
     }), selDelete);
   }
 
-  const editor = h('div', { class: 'editor' }, pageCanvas, liveCanvas, selbar, toolbar.el);
+  const pageCount = h('div', { class: 'pagecount glass' });
+  const editor = h('div', { class: 'editor' }, pageCanvas, liveCanvas, selbar, pageCount, toolbar.el);
   root.replaceChildren(editor);
 
   // ---------- stato ----------
@@ -118,6 +119,7 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
     raf = 0;
     if (pageDirty) {
       pageDirty = false;
+      pageCount.textContent = `Pagina ${doc.pages.indexOf(currentPage().page) + 1} di ${doc.pages.length}`;
       const tl = toPage(cam, { x: 0, y: 0 });
       drawPages(pageCtx, cam, {
         placed: lay.placed,
@@ -151,6 +153,7 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
   }
 
   function refresh() {
+    editor.classList.toggle('dark', !!doc.notebook.dark); // capsule scure sulla carta scura
     toolbar.refresh({ title: doc.notebook.title, canUndo: doc.canUndo, canRedo: doc.canRedo, dark: !!doc.notebook.dark });
   }
 

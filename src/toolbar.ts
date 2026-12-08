@@ -49,7 +49,7 @@ export interface ToolbarHooks {
   error(what: string, e: unknown): void;
 }
 
-/** Barra in alto: ‹ titolo | strumenti | penne preferite dello strumento attivo | annulla ripeti ⋯ */
+/** Tre capsule di vetro sopra la pagina: ‹ titolo | strumenti e penne preferite dello strumento attivo | annulla ripeti ⋯ */
 export class Toolbar {
   readonly el: HTMLElement;
   private db: NotesDB;
@@ -57,7 +57,8 @@ export class Toolbar {
   private hooks: ToolbarHooks;
   private state: State;
   private dark = false;
-  private title = h('button', { type: 'button', class: 'title', title: 'Rinomina' });
+  private titleText = h('span');
+  private title = h('button', { type: 'button', class: 'title', title: 'Rinomina' }, this.titleText);
   private toolBtns: HTMLButtonElement[];
   private row = h('div', { class: 'presets', role: 'toolbar', 'aria-label': 'Penne preferite' });
   private undoBtn = iconButton(icons.undo, 'Annulla');
@@ -72,6 +73,7 @@ export class Toolbar {
 
     const back = iconButton(icons.back, 'Torna alla libreria');
     back.addEventListener('click', () => hooks.back());
+    this.title.insertAdjacentHTML('beforeend', icons.chevron); // icona fissa di ui.ts
     this.title.addEventListener('click', () => hooks.rename());
     this.toolBtns = TOOLS.map(({ tool, label }) => {
       const b = iconButton(icons[tool], label, { class: 'icon tool' });
@@ -88,11 +90,12 @@ export class Toolbar {
     const more = iconButton(icons.more, 'Altro');
     more.addEventListener('click', () => hooks.more(more));
 
+    // Gli strumenti stanno subito dopo il titolo, non al centro: cambiando strumento la fila delle penne
+    // cambia lunghezza, e gli strumenti non devono spostarsi sotto il dito.
     this.el = h('header', { class: 'toolbar' },
-      h('div', { class: 'side' }, back, this.title),
-      h('div', { class: 'tools' }, ...this.toolBtns),
-      this.row,
-      h('div', { class: 'side end' }, this.undoBtn, this.redoBtn, more));
+      h('div', { class: 'capsule glass side' }, back, this.title),
+      h('div', { class: 'capsule glass middle' }, h('div', { class: 'tools' }, ...this.toolBtns), this.row),
+      h('div', { class: 'capsule glass end' }, this.undoBtn, this.redoBtn, more));
     this.render();
   }
 
@@ -118,7 +121,7 @@ export class Toolbar {
   returnToInk() { this.setTool(this.state.lastInk); }
 
   refresh(info: { title: string; canUndo: boolean; canRedo: boolean; dark: boolean }) {
-    this.title.textContent = info.title;
+    this.titleText.textContent = info.title;
     this.undoBtn.disabled = !info.canUndo;
     this.redoBtn.disabled = !info.canRedo;
     if (info.dark !== this.dark) {

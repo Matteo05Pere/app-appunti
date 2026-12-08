@@ -12,6 +12,8 @@ export const icons = {
   folder: svg('<path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/>'),
   plus: svg('<path d="M12 5v14M5 12h14"/>'),
   trash: svg('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>'),
+  download: svg('<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>'),
+  chevron: svg('<path d="M6 9l6 6 6-6"/>'),
 };
 
 /** Crea un elemento; i testi passano sempre da textContent, mai da innerHTML. */
@@ -45,10 +47,12 @@ function modal(title: string, ...content: Node[]): { form: HTMLFormElement; resu
   return { form, result };
 }
 
-const actions = (ok: string, danger = false) =>
-  h('div', { class: 'actions' },
-    h('button', { value: '', formnovalidate: '' }, 'Annulla'),
-    h('button', { value: 'ok', class: danger ? 'danger' : 'primary' }, ok));
+const actions = (ok: string, danger = false) => {
+  // Annulla non è submit: Invio deve confermare, non annullare.
+  const cancel = h('button', { type: 'button' }, 'Annulla');
+  cancel.addEventListener('click', () => cancel.closest('dialog')?.close(''));
+  return h('div', { class: 'actions' }, cancel, h('button', { value: 'ok', class: danger ? 'danger' : 'primary' }, ok));
+};
 
 export async function askText(title: string, value: string, ok = 'Salva'): Promise<string | null> {
   const input = h('input', { type: 'text', required: '', maxlength: '120', value, 'aria-label': title });
