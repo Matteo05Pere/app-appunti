@@ -70,6 +70,16 @@ export function touches(s: Stroke, p: XY, r: number): boolean {
   return false;
 }
 
+/**
+ * Lo scarabocchio cancella il tratto se ci passa sopra e il tratto ci sta sotto per almeno metà:
+ * una "mmm" scritta che sfiora la parola accanto non la cancella.
+ */
+export function erasedByScribble(s: Stroke, scribble: readonly Point[], r: number): boolean {
+  const b = bbox(scribble), m = r + s.size / 2;
+  const under = s.points.filter(([x, y]) => x >= b.x - m && x <= b.x + b.w + m && y >= b.y - m && y <= b.y + b.h + m).length;
+  return under * 2 >= s.points.length && scribbled(s, scribble, r);
+}
+
 /** Lo scarabocchio passa sopra il tratto? I campioni di un gesto veloce sono lontani: si controlla anche tra uno e l'altro. */
 export function scribbled(s: Stroke, scribble: readonly Point[], r: number): boolean {
   for (let i = 0; i < scribble.length; i++) {
@@ -79,6 +89,32 @@ export function scribbled(s: Stroke, scribble: readonly Point[], r: number): boo
     for (let k = 1; k <= n; k++) if (touches(s, { x: px + ((x - px) * k) / n, y: py + ((y - py) * k) / n }, r)) return true;
   }
   return false;
+}
+
+/**
+ * Gomma parziale: toglie dal tratto la parte sotto la gomma (cerchio di raggio r in p) e restituisce i pezzi che restano,
+ * con id nuovi; null se non tocca niente. Tra due campioni lontani si aggiungono punti, se no la gomma passerebbe in mezzo.
+ */
+export function cutStroke(s: Stroke, p: XY, r: number, newId: () => number): Stroke[] | null {
+  if (!touches(s, p, r)) return null;
+  const reach = r + s.size / 2, step = Math.max(0.5, r / 2);
+  const runs: Point[][] = [[]];
+  let cut = false;
+  const keep = (pt: Point) => {
+    if (Math.hypot(pt[0] - p.x, pt[1] - p.y) > reach) runs.at(-1)!.push(pt);
+    else { cut = true; if (runs.at(-1)!.length) runs.push([]); }
+  };
+  s.points.forEach((b, i) => {
+    const a = s.points[i - 1];
+    if (a) {
+      const n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / step);
+      for (let k = 1; k < n; k++) keep([round(a[0] + ((b[0] - a[0]) * k) / n), round(a[1] + ((b[1] - a[1]) * k) / n), a[2] + ((b[2] - a[2]) * k) / n]);
+    }
+    keep(b);
+  });
+  if (!cut) return null;
+  // Un punto solo resterebbe come un puntino sulla pagina.
+  return runs.filter((pts) => pts.length > 1).map((points) => ({ ...s, id: newId(), points }));
 }
 
 /** Sposta di (dx, dy) e scala di k attorno a `origin`; lo spessore scala con il tratto. */
@@ -96,18 +132,28 @@ const dist = (a: Point, b: Point) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 /**
  * Scarabocchio per cancellare: almeno 3 inversioni avanti e indietro, con passate quasi dritte e fitte,
  * cioè vicine tra loro rispetto alla loro lunghezza (anche se la mano fa dei riccioli alle estremità).
+ * Le passate possono andare lungo l'asse lungo del gesto (avanti e indietro sulla riga) o lungo quello corto
+ * (su e giù mentre si avanza sulla parola): si provano entrambi.
  * Un cerchio o un'ellisse attorno a una parola non lo è: andata e ritorno passano lontani, sopra e sotto la parola.
  */
 export function isScribble(points: readonly Point[]): boolean {
   const n = points.length;
   if (n < 8) return false;
-  // Asse principale del movimento (componenti principali): lungo questo si conta l'avanti e indietro.
+  // Assi principali del movimento (componenti principali).
   let mx = 0, my = 0;
   for (const [x, y] of points) { mx += x; my += y; }
   mx /= n; my /= n;
   let sxx = 0, syy = 0, sxy = 0;
   for (const [x, y] of points) { sxx += (x - mx) ** 2; syy += (y - my) ** 2; sxy += (x - mx) * (y - my); }
   const th = Math.atan2(2 * sxy, sxx - syy) / 2;
+  // Lungo l'asse lungo le passate devono essere molto fitte, se no è un'ellisse schiacciata attorno a una parola;
+  // lungo quello corto le metà di un'ellisse non sono dritte, quindi si può essere più larghi.
+  return scribbleAlong(points, mx, my, th, 0.2) || scribbleAlong(points, mx, my, th + Math.PI / 2, 0.6);
+}
+
+/** `dense`: distanza tipica tra due passate, al massimo questa frazione della loro lunghezza. */
+function scribbleAlong(points: readonly Point[], mx: number, my: number, th: number, dense: number): boolean {
+  const n = points.length;
   const cos = Math.cos(th), sin = Math.sin(th);
   const t = points.map(([x, y]) => (x - mx) * cos + (y - my) * sin);
   const across = points.map(([x, y]) => (y - my) * cos - (x - mx) * sin);
@@ -149,5 +195,5 @@ export function isScribble(points: readonly Point[]): boolean {
   }
   if (straight < 0.75 * middles.length) return false;
   const gaps = middles.slice(1).map((v, i) => Math.abs(v - middles[i])).sort((a, b) => a - b);
-  return gaps[Math.floor(gaps.length / 2)] < 0.2 * range;
+  return gaps[Math.floor(gaps.length / 2)] < dense * range;
 }

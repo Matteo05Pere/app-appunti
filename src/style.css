@@ -145,6 +145,9 @@ button.icon[aria-pressed='true'] { background: #0a84ff22; color: var(--accent); 
 .toolbar .tools { display: flex; gap: 2px; padding: 0 6px; border-left: 1px solid var(--line); border-right: 1px solid var(--line); }
 .toolbar .tool { width: 50px; min-height: 48px; border-radius: 12px; }
 .toolbar .tool svg { width: 28px; height: 28px; }
+/* Gomma parziale: una punta piccola sotto l'icona, per riconoscerla senza aprire il pannello. */
+.toolbar .tool.partial { position: relative; }
+.toolbar .tool.partial::after { content: ''; position: absolute; bottom: 5px; left: 50%; width: 6px; height: 6px; margin-left: -3px; border-radius: 50%; background: currentColor; }
 
 /* Penne preferite: un cerchio grande quanto il tratto; l'evidenziatore è un tassello largo. */
 .presets { flex: 1.5 1 0; display: flex; align-items: center; gap: 2px; padding-left: 6px; min-width: 0; overflow-x: auto; scrollbar-width: none; }

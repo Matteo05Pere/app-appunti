@@ -98,12 +98,21 @@ export interface Live {
   lasso?: { q: Placed; poly: XY[] };
   selection?: { q: Placed; strokes: Stroke[]; box: Box; dx: number; dy: number; k: number };
   eraser?: { at: XY; r: number };
+  /** Pezzi rimasti dei tratti tagliati dalla gomma parziale (gli originali sono nascosti sul canvas della pagina). */
+  pieces?: { q: Placed; strokes: Stroke[] }[];
 }
 
 export function drawLive(ctx: CanvasRenderingContext2D, cam: Camera, live: Live) {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
-  const { ink, lasso, selection, eraser } = live;
+  const { ink, lasso, selection, eraser, pieces } = live;
+  for (const { q, strokes } of pieces ?? []) {
+    ctx.save();
+    enterPage(ctx, cam, q);
+    clipPage(ctx, q.page);
+    for (const s of paintOrder(strokes)) fillStroke(ctx, s, darkOn(q.page, live.dark));
+    ctx.restore();
+  }
   if (ink) {
     ctx.save();
     enterPage(ctx, cam, ink.q);

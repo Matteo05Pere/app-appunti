@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { PAGE_GAP, inPolygon, isScribble, lassoed, layout, pageAt, scribbled, touches, transform } from './geometry';
+import { PAGE_GAP, cutStroke, erasedByScribble, inPolygon, isScribble, lassoed, layout, pageAt, scribbled, touches, transform } from './geometry';
 import type { PageRec, Stroke } from './store';
 
 const page = (id: string, w: number, h: number): PageRec => ({ id, notebookId: 'n', index: 0, w, h });
@@ -75,6 +75,28 @@ test('scarabocchio come lo fa una mano veloce: riccioli alle estremità, spirale
   expect(isScribble(zigzag(4))).toBe(true); // solo 4 passate
 });
 
+/** Su e giù alto `h` mentre si avanza di `w` lungo la parola: lo scarabocchio più comune sopra una parola. */
+const across = (passes: number, h: number, w: number) => sample((u) => {
+  const s = u * passes, k = Math.floor(s), f = s - k;
+  return [100 + u * w, 100 + (k % 2 ? 1 - f : f) * h];
+});
+
+test('scarabocchio su e giù lungo una parola larga (prima non veniva riconosciuto)', () => {
+  expect(isScribble(across(10, 25, 100))).toBe(true);
+  expect(isScribble(across(12, 20, 120))).toBe(true);
+  expect(isScribble(across(14, 20, 80))).toBe(true);
+  expect(isScribble(across(8, 30, 60))).toBe(true);
+  expect(isScribble(across(10, 20, 140))).toBe(false); // passate rade: è una "wwww", non uno scarabocchio
+});
+
+test('lo scarabocchio cancella solo i tratti che copre per almeno metà', () => {
+  const scribble = across(10, 25, 100); // copre x 100..200, y 100..125
+  expect(erasedByScribble(stroke([[110, 110], [190, 115]]), scribble, 1)).toBe(true); // la parola sotto
+  const next = stroke(Array.from({ length: 22 }, (_, i): [number, number] => [195 + i * 5, 112]));
+  expect(erasedByScribble(next, scribble, 1)).toBe(false); // la parola accanto, sfiorata
+  expect(erasedByScribble(stroke([[110, 200], [190, 200]]), scribble, 1)).toBe(false); // la riga sotto, non toccata
+});
+
 test('scarabocchio: cerchiare una parola, scrivere, tirare una riga no', () => {
   expect(isScribble(loops(3, 40, 40))).toBe(false); // cerchio ripassato 3 volte
   expect(isScribble(loops(3, 60, 15))).toBe(false); // ellisse schiacciata attorno a una parola
@@ -89,4 +111,18 @@ test('scarabocchio veloce: tocca il tratto anche se nessun campione ci cade sopr
   const thin = stroke([[50, 0], [50, 100]], 1);
   expect(scribbled(thin, [[0, 50, 0.5], [100, 50, 0.5]], 0.5)).toBe(true); // passa in mezzo a due campioni lontani
   expect(scribbled(thin, [[0, 150, 0.5], [100, 150, 0.5]], 0.5)).toBe(false);
+});
+
+test('gomma parziale: taglia il tratto in due dove passa, anche tra due campioni lontani', () => {
+  let id = 100;
+  const pieces = cutStroke(stroke([[0, 0], [100, 0]], 2), { x: 50, y: 0 }, 5, () => id++)!;
+  expect(pieces).toHaveLength(2);
+  expect(pieces.map((s) => s.id)).toEqual([100, 101]);
+  expect(pieces[0].points[0]).toEqual([0, 0, 0.5]);
+  expect(Math.max(...pieces[0].points.map(([x]) => x))).toBeLessThanOrEqual(44); // 50 - (5 + 1)
+  expect(Math.min(...pieces[1].points.map(([x]) => x))).toBeGreaterThanOrEqual(56);
+  expect(pieces[1].points.at(-1)).toEqual([100, 0, 0.5]);
+  expect(cutStroke(stroke([[0, 0], [100, 0]], 2), { x: 50, y: 20 }, 5, () => id++)).toBeNull(); // non lo tocca
+  expect(cutStroke(stroke([[0, 0], [100, 0]], 2), { x: 98, y: 0 }, 5, () => id++)).toHaveLength(1); // solo la punta
+  expect(cutStroke(stroke([[10, 10]]), { x: 10, y: 10 }, 5, () => id++)).toEqual([]); // un puntino sparisce
 });

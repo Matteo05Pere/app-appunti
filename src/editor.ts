@@ -1,6 +1,6 @@
 import { clamp, fitWidth, pinch, recenter, toPage, zoomRange, type Camera, type XY } from './camera';
 import { Doc } from './doc';
-import { bbox, isScribble, lassoed, layout, pageAt, round, scribbled, touches, transform, unionBox, type Placed } from './geometry';
+import { bbox, cutStroke, erasedByScribble, isScribble, lassoed, layout, pageAt, round, touches, transform, unionBox, type Placed } from './geometry';
 import { inkColor, strokeOutline } from './ink';
 import { BACKGROUNDS } from './paper';
 import { HANDLE_RADIUS, drawLive, drawPages, resize, selectionBox, type Live } from './render';
@@ -27,7 +27,8 @@ export interface EditorHost {
 
 type Gesture =
   | { kind: 'ink'; id: number; q: Placed; points: Point[]; tool: Tool; color: string; size: number }
-  | { kind: 'erase'; id: number; erased: Stroke[]; at: XY }
+  // Gomma parziale: per ogni tratto tagliato l'originale (nascosto) e i pezzi che ne restano.
+  | { kind: 'erase'; id: number; erased: Stroke[]; at: XY; cut?: Map<number, { q: Placed; orig: Stroke; pieces: Stroke[] }> }
   | { kind: 'lasso'; id: number; q: Placed; poly: XY[] }
   | { kind: 'drag'; id: number; mode: 'move' | 'scale'; from: XY; base: { dx: number; dy: number; k: number } };
 
@@ -133,6 +134,7 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
       lasso: gesture?.kind === 'lasso' ? gesture : undefined,
       selection: selection ?? undefined,
       eraser: gesture?.kind === 'erase' ? { at: gesture.at, r: ERASER_PX } : undefined,
+      pieces: gesture?.kind === 'erase' && gesture.cut ? [...gesture.cut.values()].map(({ q, pieces }) => ({ q, strokes: pieces })) : undefined,
     });
     placeSelbar();
   }
@@ -252,7 +254,7 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
       // Strumento, colore e spessore si fissano adesso: se durante il tratto si tocca la barra, il tratto non cambia.
       gesture = { kind: 'ink', id, q, points: [pointOf(e, q)], tool: preset.tool, color: preset.color, size: preset.size };
     } else if (toolbar.tool === 'eraser') {
-      gesture = { kind: 'erase', id, erased: [], at: { x: e.clientX, y: e.clientY } };
+      gesture = { kind: 'erase', id, erased: [], at: { x: e.clientX, y: e.clientY }, cut: toolbar.eraser === 'partial' ? new Map() : undefined };
       erase(e);
     } else if (selection && hitSelection(p)) {
       const lp = local(p, selection.q);
@@ -303,9 +305,24 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
     const q = pageAt(lay.placed, p);
     if (!q) return;
     const lp = local(p, q);
+    const r = ERASER_PX / cam.scale;
     let hit = false;
+    if (g.cut) {
+      const newId = () => doc.newStrokeId();
+      for (const s of doc.strokesOn(q.page.id)) {
+        const pieces = !hidden.has(s.id) && cutStroke(s, lp, r, newId);
+        if (pieces) { hidden.add(s.id); g.cut.set(s.id, { q, orig: s, pieces }); hit = true; }
+      }
+      for (const c of g.cut.values()) {
+        if (c.q !== q) continue;
+        const next = c.pieces.flatMap((s) => cutStroke(s, lp, r, newId) ?? [s]);
+        if (next.length !== c.pieces.length || next.some((s, i) => s !== c.pieces[i])) { c.pieces = next; hit = true; }
+      }
+      if (hit) schedule(true);
+      return;
+    }
     for (const s of doc.strokesOn(q.page.id)) {
-      if (!hidden.has(s.id) && touches(s, lp, ERASER_PX / cam.scale)) {
+      if (!hidden.has(s.id) && touches(s, lp, r)) {
         hidden.add(s.id);
         g.erased.push(s);
         hit = true;
@@ -318,7 +335,7 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
     const { q, tool, color, size, points } = g;
     // Scarabocchio sopra dei tratti: li cancella interi, e lo scarabocchio non resta.
     if (isScribble(points)) {
-      const erased = doc.strokesOn(q.page.id).filter((s) => scribbled(s, points, size / 2));
+      const erased = doc.strokesOn(q.page.id).filter((s) => erasedByScribble(s, points, size / 2));
       if (erased.length) return commit({ before: erased, after: [] });
     }
     const stroke: Stroke = { id: doc.newStrokeId(), pageId: q.page.id, tool, color, size, points };
@@ -341,7 +358,11 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
       endInk(g);
     } else if (g.kind === 'erase') {
       hidden.clear();
-      if (g.erased.length) {
+      const cut = [...(g.cut?.values() ?? [])];
+      if (cut.length) {
+        commit({ before: cut.map((c) => c.orig), after: cut.flatMap((c) => c.pieces) });
+        toolbar.returnToInk();
+      } else if (g.erased.length) {
         commit({ before: g.erased, after: [] });
         toolbar.returnToInk(); // cancellato qualcosa: si torna a scrivere con l'ultima penna
       } else schedule(true);

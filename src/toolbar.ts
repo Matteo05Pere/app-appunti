@@ -24,7 +24,10 @@ export const PALETTE: Record<Tool, { color: string; label: string }[]> = {
 const MAX_PRESETS = 8;
 const NAMES: Record<Tool, string> = { pen: 'Penna', highlighter: 'Evidenziatore' };
 
-interface State { tool: ToolName; active: Partial<Record<Tool, string>>; lastInk: Tool }
+/** Gomma: `stroke` toglie il tratto intero (predefinita), `partial` solo la parte che tocca. */
+export type EraserMode = 'stroke' | 'partial';
+
+interface State { tool: ToolName; active: Partial<Record<Tool, string>>; lastInk: Tool; eraser: EraserMode }
 
 export interface ToolbarHooks {
   back(): void;
@@ -56,7 +59,7 @@ export class Toolbar {
     this.presets = presets;
     this.hooks = hooks;
     const saved = prefs.get('toolbar') as Partial<State> | undefined;
-    this.state = { tool: 'pen', active: {}, lastInk: 'pen', ...saved };
+    this.state = { tool: 'pen', active: {}, lastInk: 'pen', eraser: 'stroke', ...saved };
 
     const back = iconButton(icons.back, 'Torna alla libreria');
     back.addEventListener('click', () => hooks.back());
@@ -64,8 +67,9 @@ export class Toolbar {
     this.toolBtns = TOOLS.map(({ tool, label }) => {
       const b = iconButton(icons[tool], label, { class: 'icon tool' });
       b.addEventListener('click', () => {
-        // Toccare di nuovo penna o evidenziatore apre il pannello della penna attiva.
+        // Toccare di nuovo penna o evidenziatore apre il pannello della penna attiva; la gomma, la scelta del tipo.
         if (tool === this.state.tool && (tool === 'pen' || tool === 'highlighter')) this.openPanel();
+        else if (tool === this.state.tool && tool === 'eraser') this.openEraserPanel(b);
         else this.setTool(tool);
       });
       return b;
@@ -84,6 +88,7 @@ export class Toolbar {
   }
 
   get tool(): ToolName { return this.state.tool; }
+  get eraser(): EraserMode { return this.state.eraser; }
 
   /** La penna attiva dello strumento in mano (penna o evidenziatore). */
   get preset(): Preset | undefined {
@@ -121,6 +126,9 @@ export class Toolbar {
 
   private render() {
     this.toolBtns.forEach((b, i) => b.setAttribute('aria-pressed', String(TOOLS[i].tool === this.state.tool)));
+    const eraserBtn = this.toolBtns[TOOLS.findIndex((t) => t.tool === 'eraser')];
+    eraserBtn.setAttribute('aria-label', this.state.eraser === 'partial' ? 'Gomma parziale' : 'Gomma');
+    eraserBtn.classList.toggle('partial', this.state.eraser === 'partial');
     const tool = this.state.tool;
     // Con gomma e lazo la fila resta vuota ma tiene il suo posto: gli strumenti non si spostano sotto il dito.
     if (tool !== 'pen' && tool !== 'highlighter') return this.row.replaceChildren();
@@ -173,6 +181,19 @@ export class Toolbar {
     this.db.presets.delete(p.id).catch((e) => this.hooks.error('Penna non eliminata', e));
     this.render();
     this.hooks.changed();
+  }
+
+  private openEraserPanel(anchor: HTMLElement) {
+    const modes: { mode: EraserMode; label: string }[] = [
+      { mode: 'stroke', label: 'Tratto intero' }, { mode: 'partial', label: 'Solo dove passa' },
+    ];
+    const close = openPopover(anchor,
+      h('div', { class: 'label' }, 'Gomma'),
+      h('div', { class: 'pills' }, ...modes.map(({ mode, label }) => {
+        const b = h('button', { type: 'button', class: 'pill', 'aria-pressed': String(mode === this.state.eraser) }, label);
+        b.addEventListener('click', () => { this.state.eraser = mode; this.save(); this.render(); close(); });
+        return b;
+      })));
   }
 
   /** Pannello della penna attiva: colori rapidi, "Altri colori…" (selettore dell'iPad), spessore con anteprima. */
