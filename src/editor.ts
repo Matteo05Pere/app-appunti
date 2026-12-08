@@ -29,7 +29,8 @@ type Gesture =
   | { kind: 'ink'; id: number; q: Placed; points: Point[]; tool: Tool; color: string; size: number }
   // Gomma parziale: per ogni tratto tagliato l'originale (nascosto) e i pezzi che ne restano.
   | { kind: 'erase'; id: number; erased: Stroke[]; at: XY; cut?: Map<number, { q: Placed; orig: Stroke; pieces: Stroke[] }> }
-  | { kind: 'lasso'; id: number; q: Placed; poly: XY[] }
+  // Lazo a rettangolo: `from` è l'angolo di partenza e il poligono è il rettangolo fino al punto attuale.
+  | { kind: 'lasso'; id: number; q: Placed; poly: XY[]; from?: XY }
   | { kind: 'drag'; id: number; mode: 'move' | 'scale'; from: XY; base: { dx: number; dy: number; k: number } };
 
 type Selection = NonNullable<Live['selection']>;
@@ -265,7 +266,8 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
       clearSelection();
       const q = pageAt(lay.placed, p);
       if (!q) return;
-      gesture = { kind: 'lasso', id, q, poly: [local(p, q)] };
+      const lp = local(p, q);
+      gesture = { kind: 'lasso', id, q, poly: [lp], from: toolbar.lasso === 'rect' ? lp : undefined };
     }
     liveCanvas.setPointerCapture(id);
     schedule();
@@ -283,7 +285,11 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
     const g = gesture!;
     if (g.kind === 'ink') g.points.push(pointOf(e, g.q));
     else if (g.kind === 'erase') erase(e);
-    else if (g.kind === 'lasso') g.poly.push(local(docPoint(e), g.q));
+    else if (g.kind === 'lasso') {
+      const lp = local(docPoint(e), g.q);
+      if (g.from) g.poly = [g.from, { x: lp.x, y: g.from.y }, lp, { x: g.from.x, y: lp.y }, g.from];
+      else g.poly.push(lp);
+    }
     else if (selection) {
       const lp = local(docPoint(e), selection.q);
       if (g.mode === 'move') {
