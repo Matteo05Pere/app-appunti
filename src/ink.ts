@@ -17,8 +17,8 @@ const OPTIONS: Record<Tool, Parameters<typeof getStroke>[1]> = {
   // L'evidenziatore ha larghezza costante, come un pennarello vero.
   highlighter: { thinning: 0, smoothing: 0.5, streamline: 0.5, simulatePressure: false },
 };
-// Penna senza pressione: variazione leggera, e in media lo spessore di prima (misurato sui tratti veri dell'iPad).
-const SIMULATED = { thinning: 0.3, scale: 0.72 };
+// Penna senza pressione: variazione leggera, e in media un po' più sottile di prima (chiesto dopo averla provata sull'iPad).
+const SIMULATED = { thinning: 0.3, scale: 0.62 };
 
 /**
  * La pressione vera c'è solo se cambia: le penne senza sensore (e il mouse) mandano sempre lo stesso valore,
