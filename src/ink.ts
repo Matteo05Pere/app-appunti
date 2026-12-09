@@ -17,10 +17,22 @@ const OPTIONS: Record<Tool, Parameters<typeof getStroke>[1]> = {
   // L'evidenziatore ha larghezza costante, come un pennarello vero.
   highlighter: { thinning: 0, smoothing: 0.5, streamline: 0.5, simulatePressure: false },
 };
+// Penna senza pressione: variazione leggera, e in media lo spessore di prima (misurato sui tratti veri dell'iPad).
+const SIMULATED = { thinning: 0.3, scale: 0.72 };
+
+/**
+ * La pressione vera c'è solo se cambia: le penne senza sensore (e il mouse) mandano sempre lo stesso valore,
+ * e il tratto verrebbe sottile e tutto uguale, come un tecnigrafo. Allora la si ricava dalla velocità, come l'inchiostro.
+ */
+const hasPressure = (points: Point[]) => points.some((p) => p[2] !== points[0][2]);
 
 /** Contorno del tratto (poligono), lo stesso per il canvas e per l'export PDF. */
-export const outline = (tool: Tool, size: number, points: Point[], last = true): number[][] =>
-  getStroke(points, { ...OPTIONS[tool], size, last });
+export function outline(tool: Tool, size: number, points: Point[], last = true): number[][] {
+  if (tool === 'highlighter' || hasPressure(points)) return getStroke(points, { ...OPTIONS[tool], size, last });
+  // I punti vanno senza pressione: se no il valore fisso decide lo spessore dell'inizio del tratto.
+  return getStroke(points.map(([x, y]) => [x, y]),
+    { ...OPTIONS.pen, thinning: SIMULATED.thinning, size: size * SIMULATED.scale, last, simulatePressure: true });
+}
 
 const outlines = new WeakMap<Stroke, number[][]>();
 export function strokeOutline(s: Stroke): number[][] {
@@ -29,8 +41,19 @@ export function strokeOutline(s: Stroke): number[][] {
   return o;
 }
 
-export const svgPath = (poly: number[][]) =>
-  poly.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(2)} ${y.toFixed(2)}`).join('') + 'Z';
+/**
+ * Contorno chiuso con curve che passano per i punti medi tra un vertice e l'altro.
+ * Con segmenti dritti le curve scritte veloci (pochi campioni) diventano poligoni: una "o" a sette lati.
+ */
+export function svgPath(poly: number[][]): string {
+  const n = poly.length;
+  const xy = ([x, y]: number[]) => `${x.toFixed(2)} ${y.toFixed(2)}`;
+  if (n < 3) return poly.map((p, i) => (i ? 'L' : 'M') + xy(p)).join('') + 'Z';
+  const mid = (i: number) => { const a = poly[i % n], b = poly[(i + 1) % n]; return xy([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]); };
+  let d = 'M' + mid(0);
+  for (let i = 1; i <= n; i++) d += 'Q' + xy(poly[i % n]) + ' ' + mid(i);
+  return d + 'Z';
+}
 
 /** Sotto gli evidenziatori, sopra la penna: come su carta. */
 export const paintOrder = (strokes: Stroke[]) =>

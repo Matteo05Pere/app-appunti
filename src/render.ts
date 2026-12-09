@@ -1,16 +1,11 @@
 import type { Camera, XY } from './camera';
 import type { Box, Placed } from './geometry';
-import { alphaOf, inkColor, outline, paintOrder, strokeOutline } from './ink';
+import { alphaOf, inkColor, outline, paintOrder, strokeOutline, svgPath } from './ink';
 import { paper, paperColors } from './paper';
 import type { Background, PageRec, Point, Stroke, Tool } from './store';
 
 
-const toPath = (poly: number[][]) => {
-  const path = new Path2D();
-  poly.forEach(([x, y], i) => (i ? path.lineTo(x, y) : path.moveTo(x, y)));
-  path.closePath();
-  return path;
-};
+const toPath = (poly: number[][]) => new Path2D(svgPath(poly));
 const paths = new WeakMap<Stroke, Path2D>();
 function pathOf(s: Stroke) {
   let p = paths.get(s);
