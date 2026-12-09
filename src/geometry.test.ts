@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import { PAGE_GAP, cutStroke, erasedByScribble, inPolygon, isScribble, lassoed, layout, pageAt, scribbled, touches, transform } from './geometry';
-import type { PageRec, Stroke } from './store';
+import type { PageRec, Point, Stroke } from './store';
+import ciao from './fixtures/scarabocchio-ciao.json';
 
 const page = (id: string, w: number, h: number): PageRec => ({ id, notebookId: 'n', index: 0, w, h });
 const stroke = (points: [number, number][], size = 2): Stroke =>
@@ -95,6 +96,13 @@ test('lo scarabocchio cancella solo i tratti che copre per almeno metà', () => 
   const next = stroke(Array.from({ length: 22 }, (_, i): [number, number] => [195 + i * 5, 112]));
   expect(erasedByScribble(next, scribble, 1)).toBe(false); // la parola accanto, sfiorata
   expect(erasedByScribble(stroke([[110, 200], [190, 200]]), scribble, 1)).toBe(false); // la riga sotto, non toccata
+});
+
+test('scarabocchio vero, fatto con la Pencil sull\'iPad sopra "ciao": cancella tutta la parola', () => {
+  const scribble = ciao.scribble as Point[];
+  const words = ciao.words.map((points) => ({ ...stroke([], 3), points: points as Point[] }));
+  expect(isScribble(scribble)).toBe(true);
+  expect(words.filter((s) => erasedByScribble(s, scribble, 1.5))).toHaveLength(6);
 });
 
 test('scarabocchio: cerchiare una parola, scrivere, tirare una riga no', () => {

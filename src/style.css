@@ -160,6 +160,7 @@ button.icon[aria-pressed='true'] { background: var(--accent-soft); color: var(--
 .folder-open .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card-menu { position: absolute; right: -6px; bottom: 0; }
 .empty { color: var(--muted); max-width: 46ch; margin: 20px 0 0; }
+.version { color: var(--muted); font-size: 13px; margin: 40px 0 0; }
 
 /* ---------- editor ---------- */
 .editor { position: fixed; inset: 0; overflow: hidden; background: var(--desk); }

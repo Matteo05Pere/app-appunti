@@ -1,4 +1,5 @@
 import './style.css';
+import { registerSW } from 'virtual:pwa-register';
 import { openEditor } from './editor';
 import { openLibrary } from './library';
 import { importPdf, pagePng, pdfImage, releasePdfs } from './pdf';
@@ -78,3 +79,19 @@ async function route() {
 addEventListener('hashchange', route);
 navigator.storage?.persist?.();
 void route();
+
+// Versione nuova: si cerca a ogni apertura e si applica nella libreria, dove non si sta scrivendo.
+// Senza, l'app sulla Home resta su quella vecchia finché iPadOS non la chiude del tutto due volte.
+let updateReady = false;
+const applyUpdate = () => {
+  if (updateReady && !location.hash.startsWith('#/n/') && !document.querySelector('dialog[open]')) void updateSW(true);
+};
+const updateSW = registerSW({
+  onNeedRefresh() { updateReady = true; applyUpdate(); },
+  onRegisteredSW(_url, reg) {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') { void reg?.update(); applyUpdate(); }
+    });
+  },
+});
+addEventListener('hashchange', applyUpdate);

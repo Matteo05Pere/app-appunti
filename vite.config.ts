@@ -4,9 +4,11 @@ import { VitePWA } from 'vite-plugin-pwa';
 export default defineConfig(({ command, isPreview }) => ({
   // GitHub Pages serve l'app da https://<utente>.github.io/app-appunti/
   base: command === 'build' || isPreview ? '/app-appunti/' : '/',
+  // Data della build, mostrata in fondo alla libreria: si vede subito se l'iPad ha l'ultima versione.
+  define: { __BUILD__: JSON.stringify(new Date().toISOString()) },
   plugins: [
     VitePWA({
-      // 'prompt' (senza chiedere niente): la versione nuova aspetta che l'app sia chiusa del tutto.
+      // 'prompt': la versione nuova aspetta, e main.ts la applica quando si è nella libreria (ricaricando la pagina).
       // Con 'autoUpdate' sostituirebbe subito la cache e l'app aperta perderebbe i pezzi caricati dopo (PDF, backup).
       registerType: 'prompt',
       includeAssets: ['icon.svg', 'icon-180.png'],

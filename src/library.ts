@@ -2,6 +2,9 @@ import { COVERS, ROOT, createNotebook, deleteFolder, deleteNotebook, newId, type
 import { BACKGROUNDS } from './paper';
 import { askChoice, askConfirm, askForm, askText, h, iconButton, icons, radios } from './ui';
 
+/** Quando è stata pubblicata questa versione (vite.config.ts): si vede se l'iPad ha l'ultima. */
+declare const __BUILD__: string;
+
 export interface LibraryHost {
   open(notebookId: string): void;
   openFolder(folderId: string): void;
@@ -114,7 +117,8 @@ export async function openLibrary(root: HTMLElement, db: NotesDB, folderId: stri
     : 'Crea il primo quaderno, oppure importa le slide di una lezione con «Importa PDF».')];
   root.replaceChildren(h('div', { class: 'library' }, header,
     ...(folderCards.length ? [section('Cartelle', h('div', { class: 'folders' }, ...folderCards))] : []),
-    section(folderCards.length ? 'Quaderni' : null, h('div', { class: 'grid' }, ...cards), ...empty)));
+    section(folderCards.length ? 'Quaderni' : null, h('div', { class: 'grid' }, ...cards), ...empty),
+    h('p', { class: 'version' }, `Versione del ${new Date(__BUILD__).toLocaleString('it-IT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`)));
   return () => root.replaceChildren();
 }
 
