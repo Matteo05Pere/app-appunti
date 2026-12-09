@@ -147,8 +147,10 @@ export function isScribble(points: readonly Point[]): boolean {
   for (const [x, y] of points) { sxx += (x - mx) ** 2; syy += (y - my) ** 2; sxy += (x - mx) * (y - my); }
   const th = Math.atan2(2 * sxy, sxx - syy) / 2;
   // Lungo l'asse lungo le passate devono essere molto fitte, se no è un'ellisse schiacciata attorno a una parola;
-  // lungo quello corto le metà di un'ellisse non sono dritte, quindi si può essere più larghi.
-  return scribbleAlong(points, mx, my, th, 0.2) || scribbleAlong(points, mx, my, th + Math.PI / 2, 0.6);
+  // lungo quello corto le metà di un'ellisse non sono dritte, quindi si può essere più larghi: il su e giù veloce
+  // sopra una parola fa 4-6 passate distanti quasi quanto sono alte. Sotto 1, perché in un cerchio sono distanti
+  // proprio quanto alte. Una "wwww" scritta così resta inchiostro: non copre nessun tratto (vedi erasedByScribble).
+  return scribbleAlong(points, mx, my, th, 0.2) || scribbleAlong(points, mx, my, th + Math.PI / 2, 0.9);
 }
 
 /** `dense`: distanza tipica tra due passate, al massimo questa frazione della loro lunghezza. */
