@@ -81,11 +81,12 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
 
   // ---------- stato ----------
   let lay = layout(doc.pages);
-  let viewport = { w: innerWidth, h: innerHeight };
+  // La misura vera è quella del canvas, non della finestra: sull'iPad le due possono restare diverse per un po'.
+  let viewport = { w: pageCanvas.clientWidth || innerWidth, h: pageCanvas.clientHeight || innerHeight };
   const top = () => toolbar.el.getBoundingClientRect().bottom + 12;
   const savedCam = prefs.get(`cam:${notebookId}`) as Camera | undefined;
   let cam: Camera = savedCam && [savedCam.x, savedCam.y, savedCam.scale].every(Number.isFinite)
-    ? savedCam : fitWidth(lay.w, innerWidth, top());
+    ? savedCam : fitWidth(lay.w, viewport.w, top());
   let gesture: Gesture | null = null;
   let selection: Selection | null = null;
   const hidden = new Set<number>(); // tratti cancellati in corso o selezionati: non stanno sul canvas della pagina
@@ -509,16 +510,22 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
   document.addEventListener('gesturestart', noGesture);
 
   // ---------- finestra ----------
+  // Non con l'evento "resize": uscendo e rientrando nell'app, iPadOS cambia misura alla pagina senza mandarlo
+  // (o prima di averla rifatta), e il canvas restava della misura vecchia, stirato: quadretti rettangolari
+  // e inchiostro centimetri sopra o sotto la penna. Il canvas stesso dice quando cambia misura.
   function onResize() {
-    cam = recenter(cam, viewport.w, viewport.h, innerWidth, innerHeight); // rotazione: resta al centro ciò che era al centro
-    viewport = { w: innerWidth, h: innerHeight };
+    const w = pageCanvas.clientWidth, h = pageCanvas.clientHeight;
+    if (!w || !h) return; // nascosto
+    cam = recenter(cam, viewport.w, viewport.h, w, h); // rotazione: resta al centro ciò che era al centro
+    viewport = { w, h };
     resize(pageCtx);
     resize(liveCtx);
     setCam(cam);
   }
+  const sizes = new ResizeObserver(onResize);
+  sizes.observe(pageCanvas);
   const saveCam = () => prefs.set(`cam:${notebookId}`, cam);
   const onHide = () => { if (document.visibilityState === 'hidden') saveCam(); };
-  addEventListener('resize', onResize);
   document.addEventListener('visibilitychange', onHide);
 
   onResize();
@@ -529,7 +536,7 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
     saveCam();
     stopGlide();
     cancelAnimationFrame(raf);
-    removeEventListener('resize', onResize);
+    sizes.disconnect();
     document.removeEventListener('visibilitychange', onHide);
     document.removeEventListener('gesturestart', noGesture);
     root.replaceChildren();
