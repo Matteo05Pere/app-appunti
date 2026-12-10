@@ -9,13 +9,15 @@ import { PALETTE, Toolbar } from './toolbar';
 import { askText, h, iconButton, icons, openPopover, prefs } from './ui';
 
 const ERASER_PX = 12;
-/** Tocco a due o tre dita (annulla, ripeti): breve e quasi fermo, altrimenti è uno spostamento. */
+/** Tocco a due o tre dita (annulla, ripeti): breve, fermo, e con le dita che arrivano insieme (il palmo no). */
 const TAP_MS = 300;
-const TAP_MOVE_PX = 10;
+const TAP_TOGETHER_MS = 150;
+/** Sotto questo spostamento (~2 mm sull'iPad) un dito è fermo: il palmo appoggiato trema ma non sposta la pagina. */
+const MOVE_PX = 12;
 /** Un dito che arriva entro questo tempo dall'ultimo contatto della Pencil è il palmo, non un dito. */
 const PALM_MS = 300;
-/** Dita giù da meno di così quando la Pencil tocca: erano il palmo che si appoggiava, la pagina torna dov'era. */
-const PALM_UNDO_MS = 1500;
+/** Un tocco fermo da più di così quando arrivano altre dita è il palmo appoggiato: non conta più. */
+const PALM_REST_MS = 500;
 
 export interface EditorHost {
   back(folderId: string): void;
@@ -90,12 +92,14 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
   let gesture: Gesture | null = null;
   let selection: Selection | null = null;
   const hidden = new Set<number>(); // tratti cancellati in corso o selezionati: non stanno sul canvas della pagina
-  const fingers = new Map<number, XY>();
+  /** Dita giù: dove sono, da dove e da quando sono partite, e se si sono già spostate oltre MOVE_PX. */
+  const fingers = new Map<number, { at: XY; start: XY; t: number; moved: boolean }>();
   /**
    * Dita appoggiate dal primo all'ultimo: se restano ferme e poco è un tocco a più dita (annulla, ripeti);
-   * `cam` è dov'era la pagina al primo dito, per rimetterla a posto se si scopre che era il palmo.
+   * `last` è quando è arrivato l'ultimo dito; `cam` è dov'era la pagina al primo dito, per rimetterla
+   * a posto se si scopre che era il palmo.
    */
-  let session: { t: number; max: number; moved: boolean; starts: Map<number, XY>; cam: Camera } | null = null;
+  let session: { t: number; last: number; max: number; moved: boolean; cam: Camera } | null = null;
   // Ultimo contatto della Pencil. Non quando è solo sospesa sopra lo schermo: chi la tiene vicina mentre zooma
   // con l'altra mano non deve vedersi ignorare le dita.
   let penAt = -Infinity;
@@ -422,10 +426,13 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
     if (e.pointerType === 'touch') {
       // Palmo: arriva mentre si scrive o subito dopo. Non entra fra le dita, quindi non sposta niente finché non si alza.
       if (gesture || e.timeStamp - penAt < PALM_MS) return;
+      // Un tocco fermo da un po' quando ne arriva un altro è il palmo appoggiato: palmo e un dito scorre,
+      // palmo e due dita zooma. Chi zooma appoggia le due dita insieme, chi scorre muove il dito.
+      for (const [id, f] of fingers) if (!f.moved && e.timeStamp - f.t > PALM_REST_MS) fingers.delete(id);
       const at = { x: e.clientX, y: e.clientY };
-      if (!fingers.size) session = { t: e.timeStamp, max: 0, moved: false, starts: new Map(), cam };
-      fingers.set(e.pointerId, at);
-      if (session) { session.starts.set(e.pointerId, at); session.max = Math.max(session.max, fingers.size); }
+      if (!fingers.size) session = { t: e.timeStamp, last: e.timeStamp, max: 0, moved: false, cam };
+      fingers.set(e.pointerId, { at, start: at, t: e.timeStamp, moved: false });
+      if (session) { session.last = e.timeStamp; session.max = Math.max(session.max, fingers.size); }
       trail = [];
       return;
     }
@@ -433,8 +440,8 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
     if (!loaded || e.button !== 0 || (e.pointerType !== 'pen' && e.pointerType !== 'mouse')) return;
     if (e.pointerType === 'pen') penAt = e.timeStamp;
     // Le dita già giù quando la Pencil tocca sono il palmo: da qui in poi non contano più, finché non si alzano.
-    // Se si erano appoggiate da poco hanno spostato la pagina per sbaglio: torna dov'era.
-    if (fingers.size && session && e.timeStamp - session.t < PALM_UNDO_MS) setCam(session.cam);
+    // Se hanno spostato la pagina era per sbaglio, anche se appoggiate da un pezzo: torna dov'era.
+    if (fingers.size && session) setCam(session.cam);
     fingers.clear();
     session = null;
     endGesture(); // un gesto rimasto aperto non deve bloccare la penna
@@ -443,19 +450,22 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
 
   liveCanvas.addEventListener('pointermove', (e) => {
     if (e.pointerType === 'touch') {
-      if (!fingers.has(e.pointerId)) return;
-      const prev = fingers.get(e.pointerId)!;
-      const before = [...fingers.values()].slice(0, 2);
+      const f = fingers.get(e.pointerId);
+      if (!f) return;
+      const prev = f.at;
+      const before = [...fingers.values()].slice(0, 2).map((g) => g.at);
       const at = { x: e.clientX, y: e.clientY };
-      fingers.set(e.pointerId, at);
-      const start = session?.starts.get(e.pointerId);
-      if (session && start && Math.hypot(at.x - start.x, at.y - start.y) > TAP_MOVE_PX) session.moved = true;
+      f.at = at;
+      if (Math.hypot(at.x - f.start.x, at.y - f.start.y) > MOVE_PX) f.moved = true;
+      if (f.moved && session) session.moved = true;
       if (gesture) return; // mentre la Pencil scrive, palmo e dita non spostano la pagina
+      // Finché nessun dito si è spostato davvero la pagina sta ferma: il palmo appoggiato si muove appena.
+      if (![...fingers.values()].some((g) => g.moved)) return;
       if (fingers.size === 1) {
         // Un dito scorre la pagina (di lato solo se è zoomata: alla misura di partenza la tiene ferma clamp).
         setCam({ ...cam, x: cam.x + at.x - prev.x, y: cam.y + at.y - prev.y });
       } else if (fingers.size === 2) {
-        const [a1, b1] = [...fingers.values()];
+        const [a1, b1] = [...fingers.values()].map((g) => g.at);
         setCam(pinch(cam, before[0], before[1], a1, b1, zoomRange(lay.w, viewport.w)));
       } else return;
       trail.push({ t: e.timeStamp, ...cam });
@@ -479,7 +489,7 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
       if (!fingers.size && session) {
         const t = session;
         session = null;
-        if (!t.moved && !gesture && e.timeStamp - t.t < TAP_MS) {
+        if (!t.moved && !gesture && e.timeStamp - t.t < TAP_MS && t.last - t.t < TAP_TOGETHER_MS) {
           if (t.max === 2) undo();
           else if (t.max === 3) redo();
         }
