@@ -349,7 +349,7 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
     const { q, tool, color, size, points } = g;
     // Scarabocchio sopra dei tratti: li cancella interi, e lo scarabocchio non resta.
     if (isScribble(points)) {
-      const erased = doc.strokesOn(q.page.id).filter((s) => erasedByScribble(s, points, size / 2));
+      const erased = erasedByScribble(doc.strokesOn(q.page.id), points, size / 2);
       if (erased.length) return commit({ before: erased, after: [] });
     }
     const stroke: Stroke = { id: doc.newStrokeId(), pageId: q.page.id, tool, color, size, points };

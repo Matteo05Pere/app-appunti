@@ -87,39 +87,75 @@ test('scarabocchio su e giù lungo una parola larga (prima non veniva riconosciu
   expect(isScribble(across(12, 20, 120))).toBe(true);
   expect(isScribble(across(14, 20, 80))).toBe(true);
   expect(isScribble(across(8, 30, 60))).toBe(true);
-  expect(isScribble(across(7, 20, 140))).toBe(false); // passate distanti quanto sono alte: una riga di "vvvv"
+  // Passate distanti quanto sono alte, come una riga di "vvvv": è uno scarabocchio anche questo, ma scritto
+  // accanto alle parole non cancella niente (vedi il test di "wwww" e "mmmm").
+  expect(isScribble(across(7, 20, 140))).toBe(true);
 });
 
 test('lo scarabocchio cancella solo i tratti che copre per almeno metà', () => {
   const scribble = across(10, 25, 100); // copre x 100..200, y 100..125
-  expect(erasedByScribble(stroke([[110, 110], [190, 115]]), scribble, 1)).toBe(true); // la parola sotto
-  const next = stroke(Array.from({ length: 22 }, (_, i): [number, number] => [195 + i * 5, 112]));
-  expect(erasedByScribble(next, scribble, 1)).toBe(false); // la parola accanto, sfiorata
-  expect(erasedByScribble(stroke([[110, 200], [190, 200]]), scribble, 1)).toBe(false); // la riga sotto, non toccata
+  const under = stroke([[110, 110], [190, 115]]); // la parola sotto
+  const next = stroke(Array.from({ length: 22 }, (_, i): [number, number] => [195 + i * 5, 112])); // la parola accanto, sfiorata
+  const below = stroke([[110, 200], [190, 200]]); // la riga sotto, non toccata
+  expect(erasedByScribble([under, next, below], scribble, 1)).toEqual([under]);
+});
+
+test('uno scarabocchio che non tocca nessun tratto non cancella niente, nemmeno quello che ci sta dentro', () => {
+  // Una riga di "vvvv" scritta attorno a un puntino senza toccarlo: è un su e giù, ma non sta sopra la scritta.
+  const vvvv = across(7, 20, 140).map(([x, y]) => [x, y, 0.5] as Point);
+  const dot = stroke([[110, 102], [110.5, 102.5]]);
+  expect(isScribble(vvvv)).toBe(true);
+  expect(erasedByScribble([dot], vvvv, 1)).toEqual([]);
 });
 
 test('scarabocchio vero, fatto con la Pencil sull\'iPad sopra "ciao": cancella tutta la parola', () => {
   const scribble = ciao.scribble as Point[];
   const words = ciao.words.map((points) => ({ ...stroke([], 3), points: points as Point[] }));
   expect(isScribble(scribble)).toBe(true);
-  expect(words.filter((s) => erasedByScribble(s, scribble, 1.5))).toHaveLength(6);
+  expect(erasedByScribble(words, scribble, 1.5)).toHaveLength(6);
 });
 
-/** Su e giù veloce sopra la parola vera "ciao": poche passate, alte come le lettere, rallentando in cima e in fondo. */
-function quickUpDown(passes: number, h: number): Point[] {
-  const b = bbox(ciao.words.flat() as Point[]), steps = passes * 14;
+/** La parola vera "ciao" (6 tratti: c, i, puntino, a in due, o), spostata di dx. */
+const ciaoAt = (dx = 0) => ciao.words.map((points) =>
+  ({ ...stroke([], 3), points: (points as Point[]).map(([x, y, p]) => [x + dx, y, p] as Point) }));
+/** Quanti tratti cancella lo scarabocchio: -1 se non è riconosciuto come scarabocchio. */
+const erases = (scribble: Point[], words: Stroke[]) =>
+  (isScribble(scribble) ? erasedByScribble(words, scribble, 1.5).length : -1);
+
+/** Su e giù veloce sopra le parole: poche passate alte `h`, rallentando in cima e in fondo. */
+function quickUpDown(passes: number, h: number, words: Stroke[] = ciaoAt()): Point[] {
+  const b = bbox(words.flatMap((w) => w.points)), steps = passes * 14;
   return Array.from({ length: steps + 1 }, (_, i) => {
     const u = i / steps, s = u * passes, k = Math.floor(s), e = (1 - Math.cos(Math.PI * (s - k))) / 2;
     return [b.x - 4 + u * (b.w + 8), b.y + (b.h - h) / 2 + (k % 2 ? 1 - e : e) * h, 0.12] as Point;
   });
 }
 
-test('scarabocchio su e giù veloce con poche passate sopra una parola appena scritta: la cancella', () => {
-  const words = ciao.words.map((points) => ({ ...stroke([], 3), points: points as Point[] }));
-  for (const [passes, h] of [[4, 20], [4, 25], [5, 15], [5, 20], [6, 15]]) {
-    const scribble = quickUpDown(passes, h);
-    expect(isScribble(scribble), `${passes} passate alte ${h}`).toBe(true);
-    expect(words.filter((s) => erasedByScribble(s, scribble, 1.5)).length, `${passes} passate alte ${h}`).toBeGreaterThanOrEqual(5);
+test('scarabocchio su e giù veloce con poche passate sopra una parola appena scritta: la cancella tutta', () => {
+  // Anche il puntino e l'asta della "i", che stanno tra due passate e nessuna ci passa sopra.
+  for (const [passes, h] of [[4, 20], [4, 25], [5, 15], [5, 20], [6, 15], [6, 20]]) {
+    expect(erases(quickUpDown(passes, h), ciaoAt()), `${passes} passate alte ${h}`).toBe(6);
+  }
+});
+
+test('scarabocchio su una parola lunga con poche passate, più distanti che alte: la cancella tutta', () => {
+  const long = [0, 66, 132].flatMap((dx) => ciaoAt(dx)); // "ciao ciao ciao", lunga 187 e alta 20
+  for (const passes of [5, 6, 8]) {
+    expect(erases(quickUpDown(passes, 22, long), long), `${passes} passate`).toBe(18);
+  }
+});
+
+test('scarabocchio basso, a metà delle lettere: lo riconosce e cancella le lettere che attraversa', () => {
+  // Possono restare il puntino della "i", che sta sopra, e il pezzetto della "c" che sporge sotto.
+  for (const passes of [4, 5, 6]) expect(erases(quickUpDown(passes, 10), ciaoAt()), `${passes} passate`).toBeGreaterThanOrEqual(4);
+});
+
+test('cerchiare una parola girandoci attorno una volta e mezza, due, tre: non la cancella', () => {
+  const b = bbox(ciaoAt().flatMap((w) => w.points)), cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+  for (const turns of [1.5, 1.75, 2, 3]) {
+    const ring = sample((u) => [cx + (b.w / 2 + 10) * Math.cos(u * turns * 2 * Math.PI), cy + (b.h / 2 + 10) * Math.sin(u * turns * 2 * Math.PI)])
+      .map(([x, y]) => [x, y, 0.12] as Point);
+    expect(erases(ring, ciaoAt()), `${turns} giri`).toBeLessThanOrEqual(0);
   }
 });
 
@@ -134,7 +170,7 @@ test('scarabocchio: cerchiare una parola, scrivere, tirare una riga no', () => {
 test('"wwww" e "mmmm" scritte accanto o sotto una parola: restano inchiostro, la parola resta', () => {
   const words = ciao.words.map((points) => ({ ...stroke([], 3), points: points as Point[] }));
   const b = bbox(ciao.words.flat() as Point[]);
-  const erases = (s: Point[]) => (isScribble(s) ? words.filter((w) => erasedByScribble(w, s, 1.5)).length : 0);
+  const erases = (s: Point[]) => (isScribble(s) ? erasedByScribble(words, s, 1.5).length : 0);
   const at = (s: Point[], x: number, y: number) => s.map(([px, py, p]) => [px - 100 + x, py - 100 + y, p] as Point);
   const wwww = across(10, 20, 140);
   // "mmmm" in corsivo: va sempre avanti, torna indietro solo di poco

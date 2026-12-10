@@ -71,13 +71,19 @@ export function touches(s: Stroke, p: XY, r: number): boolean {
 }
 
 /**
- * Lo scarabocchio cancella il tratto se ci passa sopra e il tratto ci sta sotto per almeno metà:
- * una "mmm" scritta che sfiora la parola accanto non la cancella.
+ * I tratti che lo scarabocchio cancella: quelli che ci stanno sotto per almeno metà e su cui passa sopra (una "mmm"
+ * scritta che sfiora la parola accanto non la cancella). Se ce n'è almeno uno, lo scarabocchio è davvero sopra la
+ * scritta, e se ne vanno anche i tratti che ci stanno sotto (quasi) tutti senza che nessuna passata li tocchi,
+ * come l'asta e il puntino della "i" tra due passate. Una "M" scritta vicino a una lettera senza toccarla, no.
  */
-export function erasedByScribble(s: Stroke, scribble: readonly Point[], r: number): boolean {
-  const b = bbox(scribble), m = r + s.size / 2;
-  const under = s.points.filter(([x, y]) => x >= b.x - m && x <= b.x + b.w + m && y >= b.y - m && y <= b.y + b.h + m).length;
-  return under * 2 >= s.points.length && scribbled(s, scribble, r);
+export function erasedByScribble(strokes: readonly Stroke[], scribble: readonly Point[], r: number): Stroke[] {
+  const b = bbox(scribble);
+  const under = strokes.map((s) => {
+    const m = r + s.size / 2;
+    return s.points.filter(([x, y]) => x >= b.x - m && x <= b.x + b.w + m && y >= b.y - m && y <= b.y + b.h + m).length / s.points.length;
+  });
+  const crossed = strokes.filter((s, i) => under[i] >= 0.5 && scribbled(s, scribble, r));
+  return crossed.length ? strokes.filter((s, i) => crossed.includes(s) || under[i] >= 0.75) : [];
 }
 
 /** Lo scarabocchio passa sopra il tratto? I campioni di un gesto veloce sono lontani: si controlla anche tra uno e l'altro. */
@@ -149,12 +155,16 @@ export function isScribble(points: readonly Point[]): boolean {
   // Lungo l'asse lungo le passate devono essere molto fitte, se no è un'ellisse schiacciata attorno a una parola;
   // lungo quello corto le metà di un'ellisse non sono dritte, quindi si può essere più larghi: il su e giù veloce
   // sopra una parola fa 4-6 passate distanti quasi quanto sono alte. Sotto 1, perché in un cerchio sono distanti
-  // proprio quanto alte. Una "wwww" scritta così resta inchiostro: non copre nessun tratto (vedi erasedByScribble).
-  return scribbleAlong(points, mx, my, th, 0.2) || scribbleAlong(points, mx, my, th + Math.PI / 2, 0.9);
+  // proprio quanto alte. Su una parola lunga le passate stanno anche più distanti che alte: vanno bene se avanzano
+  // tutte nello stesso verso. Una "wwww" scritta così resta inchiostro: non copre nessun tratto (vedi erasedByScribble).
+  return scribbleAlong(points, mx, my, th, 0.2, 0) || scribbleAlong(points, mx, my, th + Math.PI / 2, 0.9, 2.5);
 }
 
-/** `dense`: distanza tipica tra due passate, al massimo questa frazione della loro lunghezza. */
-function scribbleAlong(points: readonly Point[], mx: number, my: number, th: number, dense: number): boolean {
+/**
+ * `dense`: distanza tipica tra due passate, al massimo questa frazione della loro lunghezza.
+ * `sparse`: fin dove può arrivare quella distanza se ogni passata avanza nello stesso verso.
+ */
+function scribbleAlong(points: readonly Point[], mx: number, my: number, th: number, dense: number, sparse: number): boolean {
   const n = points.length;
   const cos = Math.cos(th), sin = Math.sin(th);
   const t = points.map(([x, y]) => (x - mx) * cos + (y - my) * sin);
@@ -185,6 +195,7 @@ function scribbleAlong(points: readonly Point[], mx: number, my: number, th: num
   // Passate interne (non la prima e l'ultima, spesso a metà): quasi dritte, e di ognuna dove passa a metà strada.
   let straight = 0;
   const middles: number[] = [];
+  const advances: number[] = []; // di quanto ogni passata si sposta di traverso, da un'inversione all'altra
   for (let k = 1; k < knots.length - 2; k++) {
     const a = knots[k], b = knots[k + 1];
     let len = 0;
@@ -194,8 +205,13 @@ function scribbleAlong(points: readonly Point[], mx: number, my: number, th: num
     let mid = a;
     for (let i = a; i <= b; i++) if (Math.abs(t[i] - half) < Math.abs(t[mid] - half)) mid = i;
     middles.push(across[mid]);
+    advances.push(across[b] - across[a]);
   }
   if (straight < 0.75 * middles.length) return false;
   const gaps = middles.slice(1).map((v, i) => Math.abs(v - middles[i])).sort((a, b) => a - b);
-  return gaps[Math.floor(gaps.length / 2)] < dense * range;
+  const gap = gaps[Math.floor(gaps.length / 2)];
+  if (gap < dense * range) return true;
+  // Girando attorno a una parola le due metà del giro partono e arrivano a metà: non avanzano.
+  const way = Math.sign(advances[0]);
+  return gap < sparse * range && advances.every((d) => d * way >= 0.3 * gap);
 }
