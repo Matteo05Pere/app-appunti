@@ -230,3 +230,13 @@ test('riga dritta: quasi orizzontale o verticale diventa perfetta, obliqua resta
   expect(pts).toHaveLength(41); // un punto ogni 5
   expect(pts.every(([, y]) => y === 0)).toBe(true);
 });
+
+test('punta tenuta ferma che trema per mezzo secondo alla fine di una riga: si raddrizza lo stesso', () => {
+  const line: Point[] = Array.from({ length: 60 }, (_, i) => [100 + i * 3, 100 + Math.sin(i / 5), 0.12]);
+  // 240 campioni al secondo per mezzo secondo: la punta "ferma" va avanti e indietro di qualche decimo
+  const still: Point[] = Array.from({ length: 120 }, (_, i) => [277 + (i % 2 ? 0.6 : -0.6), 100.5 + (i % 3 ? 0.4 : -0.4), 0.12]);
+  expect(nearlyStraight([...line, ...still], 40, 3)).toBe(true);
+  // e una "C" tenuta ferma, che trema allo stesso modo, resta una "C"
+  const c: Point[] = Array.from({ length: 60 }, (_, i) => { const t = Math.PI / 2 + (i / 59) * Math.PI; return [200 + 60 * Math.cos(t), 100 - 60 * Math.sin(t), 0.12]; });
+  expect(nearlyStraight([...c, ...still.map(([x, y, p]) => [x - 77, y + 60, p] as Point)], 40, 3)).toBe(false);
+});

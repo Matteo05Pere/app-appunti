@@ -85,7 +85,7 @@ export const SIZE_RANGE: Record<Tool, { min: number; max: number; step: number }
 };
 
 const DEFAULT_PRESETS: Omit<Preset, 'id' | 'order'>[] = [
-  { tool: 'pen', color: '#1c1c1e', size: 3 }, { tool: 'pen', color: '#1f4e9c', size: 3 }, { tool: 'pen', color: '#d93025', size: 3 },
+  { tool: 'pen', color: '#1c1c1e', size: 3 }, { tool: 'pen', color: '#188038', size: 3 }, { tool: 'pen', color: '#d93025', size: 3 },
   { tool: 'highlighter', color: '#ffe94d', size: 16 }, { tool: 'highlighter', color: '#7ee081', size: 16 },
   { tool: 'highlighter', color: '#ff8fc7', size: 16 },
 ];

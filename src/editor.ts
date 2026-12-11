@@ -5,7 +5,7 @@ import { inkColor, strokeOutline } from './ink';
 import { BACKGROUNDS } from './paper';
 import { HANDLE_RADIUS, PageImages, drawLive, drawNewStroke, drawPages, resize, selectionBox, type Live } from './render';
 import { loadPresets, newId, type NotesDB, type PageRec, type Point, type Stroke, type Tool } from './store';
-import { PALETTE, Toolbar } from './toolbar';
+import { Toolbar, colorName, colorsOf } from './toolbar';
 import { askText, h, iconButton, icons, openPopover, prefs } from './ui';
 
 const ERASER_PX = 12;
@@ -50,9 +50,8 @@ export interface EditorHost {
 }
 
 type Gesture =
-  // `ahead`: dove Safari prevede che la punta sarà tra un istante; si disegna e basta, non si salva.
   // `straight`: la punta è rimasta ferma e il tratto è diventato una riga, che ora segue la punta restando dritta.
-  | { kind: 'ink'; id: number; q: Placed; points: Point[]; ahead?: Point[]; straight?: { step: number; pressure: number }; tool: Tool; color: string; size: number }
+  | { kind: 'ink'; id: number; q: Placed; points: Point[]; straight?: { step: number; pressure: number }; tool: Tool; color: string; size: number }
   // Gomma parziale: per ogni tratto tagliato l'originale (nascosto) e i pezzi che ne restano.
   | { kind: 'erase'; id: number; erased: Stroke[]; at: XY; cut?: Map<number, { q: Placed; orig: Stroke; pieces: Stroke[] }> }
   // Lazo a rettangolo: `from` è l'angolo di partenza e il poligono è il rettangolo fino al punto attuale.
@@ -97,9 +96,10 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
   /** Selezione di soli evidenziatori: colori dell'evidenziatore; altrimenti quelli della penna, che cambiano solo i tratti a penna. */
   function fillSelbar(strokes: Stroke[]) {
     const tool: Tool = strokes.every((s) => s.tool === 'highlighter') ? 'highlighter' : 'pen';
-    selColors.style.setProperty('--cols', String(PALETTE[tool].length / 2));
-    selColors.replaceChildren(...PALETTE[tool].map(({ color, label }) => {
-      const b = h('button', { type: 'button', class: 'swatch-btn', 'aria-label': label });
+    const colors = colorsOf(tool); // gli stessi del pannello della penna
+    selColors.style.setProperty('--cols', String(Math.min(8, colors.length)));
+    selColors.replaceChildren(...colors.map((color) => {
+      const b = h('button', { type: 'button', class: 'swatch-btn', 'aria-label': colorName(color) });
       b.style.setProperty('--c', inkColor(color, !!doc.notebook.dark));
       b.addEventListener('click', () => recolorSelection(color, tool));
       return b;
@@ -187,7 +187,7 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
     }
     drawLive(liveCtx, cam, {
       dark: doc.notebook.dark,
-      ink: gesture?.kind === 'ink' ? { ...gesture, points: gesture.ahead ? [...gesture.points, ...gesture.ahead] : gesture.points } : undefined,
+      ink: gesture?.kind === 'ink' ? gesture : undefined,
       lasso: gesture?.kind === 'lasso' ? gesture : undefined,
       selection: selection ?? undefined,
       eraser: gesture?.kind === 'erase' ? { at: gesture.at, r: ERASER_PX } : undefined,
@@ -400,7 +400,6 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
     });
     g.straight = { step: Math.max(0.5, path / steps), pressure };
     lineTo(g, g.points.at(-1)!);
-    g.ahead = undefined;
     schedule();
   }
   function lineTo(g: Extract<Gesture, { kind: 'ink' }>, [x, y]: Point) {
@@ -475,10 +474,10 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
     const stroke: Stroke = { id: doc.newStrokeId(), pageId: q.page.id, tool, color, size, points };
     // Si scrive sull'ultima pagina: se ne aggiunge una sotto. Stessa modifica del tratto, così "annulla" toglie entrambi.
     const last = doc.pages.at(-1)!;
-    if (q.page === last) return commit({ before: [], after: [stroke], pageAdded: blankPage(last.index + 1, last) });
-    // Il caso di ogni lettera: il tratto si aggiunge sopra la pagina già disegnata, senza ridisegnarla tutta.
-    doc.commit({ before: [], after: [stroke] });
+    doc.commit({ before: [], after: [stroke], pageAdded: q.page === last ? blankPage(last.index + 1, last) : undefined });
+    if (q.page === last) { lay = layout(doc.pages); setCam(cam); } // la pagina nuova sta sotto: le altre non si ridisegnano
     refresh();
+    // Il caso di ogni lettera: il tratto si aggiunge sopra la pagina già disegnata, senza ridisegnarla tutta.
     if (!drawNewStroke(pageCtx, cam, q, stroke, doc.notebook.dark, images)) redraw(q.page.id);
   }
 
@@ -608,13 +607,8 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
     // La Pencil campiona a 240 Hz: gli eventi intermedi arrivano solo qui.
     const events = e.getCoalescedEvents?.() ?? [];
     for (const ev of events.length ? events : [e]) moveGesture(ev);
-    if (gesture.kind === 'ink' && !gesture.straight) {
-      watchHold(e);
-      // Le app native disegnano un pezzetto avanti alla punta, dove il sistema prevede che andrà: l'inchiostro
-      // le sta più vicino. Con la pressione dell'ultimo punto vero, se no la penna senza pressione cambierebbe aspetto.
-      const g = gesture, pressure = g.points.at(-1)![2];
-      g.ahead = (e.getPredictedEvents?.() ?? []).map((ev) => { const [x, y] = pointOf(ev, g.q); return [x, y, pressure] as Point; });
-    }
+    // Niente punti previsti da Safari: andavano avanti e poi tornavano indietro, e l'inchiostro sembrava inseguire la punta.
+    if (gesture.kind === 'ink' && !gesture.straight) watchHold(e);
     schedule();
   });
 

@@ -214,7 +214,7 @@ export function drawLive(ctx: CanvasRenderingContext2D, cam: Camera, live: Live)
     clipPage(ctx, ink.q.page);
     ctx.globalAlpha = alphaOf(ink.tool);
     ctx.fillStyle = inkColor(ink.color, darkOn(ink.q.page, live.dark));
-    ctx.fill(toPath(outline(ink.tool, ink.size, ink.points, false)));
+    ctx.fill(toPath(outline(ink.tool, ink.size, ink.points))); // uguale a quello che resta quando si stacca
     ctx.restore();
   }
   if (lasso) {

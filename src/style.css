@@ -275,18 +275,11 @@ button.icon[aria-pressed='true'] { background: var(--accent-soft); color: var(--
 .preview { border: 1px solid var(--line); border-radius: 10px; background: #fff; }
 .preview.dark { background: #2b2b2e; }
 .preview svg { display: block; width: 100%; height: 48px; }
-.more-colors, .toggle { display: flex; align-items: center; gap: 12px; min-height: 44px; }
-.more-colors input {
-  width: 44px;
-  height: 44px;
-  padding: 0;
-  border: none;
-  border-radius: 50%;
-  background: none;
-}
-.more-colors input::-webkit-color-swatch-wrapper { padding: 0; }
-.more-colors input::-webkit-color-swatch { border: 1px solid var(--line); border-radius: 50%; }
-.more-colors input::-moz-color-swatch { border: 1px solid var(--line); border-radius: 50%; }
+.toggle { display: flex; align-items: center; gap: 12px; min-height: 44px; }
+/* "+" in fondo ai colori: sopra c'è il selettore dell'iPad, trasparente, così il tocco lo apre. */
+.swatch-btn.add-color { position: relative; display: grid; place-items: center; background: var(--surface); color: var(--muted); cursor: pointer; }
+.add-color input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.add-color svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 .size { display: grid; gap: 2px; }
 .size input { width: 100%; height: 36px; accent-color: var(--accent); }
 

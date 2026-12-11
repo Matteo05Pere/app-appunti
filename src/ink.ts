@@ -12,26 +12,61 @@ export function inkColor(color: string, dark: boolean): string {
   return luminance < 0.2 ? '#f2f2f7' : color;
 }
 
+// streamline 0: l'inchiostro arriva proprio sotto la punta. Con lo streamline la fine del tratto inseguiva la punta
+// e cambiava forma dopo, "si porta dietro quello che scrivo" (iPad, 11 dic). La morbidezza la dà smoothPoints.
 const OPTIONS: Record<Tool, Parameters<typeof getStroke>[1]> = {
-  pen: { thinning: 0.6, smoothing: 0.5, streamline: 0.5, simulatePressure: false },
+  pen: { thinning: 0.6, smoothing: 0.5, streamline: 0, simulatePressure: false, last: true },
   // L'evidenziatore ha larghezza costante, come un pennarello vero.
-  highlighter: { thinning: 0, smoothing: 0.5, streamline: 0.5, simulatePressure: false },
+  highlighter: { thinning: 0, smoothing: 0.5, streamline: 0, simulatePressure: false, last: true },
 };
-// Penna senza pressione: variazione leggera, e in media un po' più sottile di prima (chiesto dopo averla provata sull'iPad).
-const SIMULATED = { thinning: 0.3, scale: 0.62 };
-
 /**
- * La pressione vera c'è solo se cambia: le penne senza sensore (e il mouse) mandano sempre lo stesso valore,
- * e il tratto verrebbe sottile e tutto uguale, come un tecnigrafo. Allora la si ricava dalla velocità, come l'inchiostro.
+ * Penna senza pressione: spessore costante, come la penna a sfera di GoodNotes, largo così rispetto alla misura
+ * (lo spessore medio di prima). Ricavarlo dalla velocità lo faceva saltare a scatti con i campioni irregolari.
  */
+const NO_PRESSURE_WIDTH = 0.5;
+
+/** La pressione vera c'è solo se cambia: le penne senza sensore (e il mouse) mandano sempre lo stesso valore. */
 const hasPressure = (points: Point[]) => points.some((p) => p[2] !== points[0][2]);
 
-/** Contorno del tratto (poligono), lo stesso per il canvas e per l'export PDF. */
-export function outline(tool: Tool, size: number, points: Point[], last = true): number[][] {
-  if (tool === 'highlighter' || hasPressure(points)) return getStroke(points, { ...OPTIONS[tool], size, last });
-  // I punti vanno senza pressione: se no il valore fisso decide lo spessore dell'inizio del tratto.
-  return getStroke(points.map(([x, y]) => [x, y]),
-    { ...OPTIONS.pen, thinning: SIMULATED.thinning, size: size * SIMULATED.scale, last, simulatePressure: true });
+/** Contorno del tratto (poligono): lo stesso mentre si scrive, sul canvas e nell'export PDF. */
+export function outline(tool: Tool, size: number, points: Point[]): number[][] {
+  const width = tool === 'pen' && !hasPressure(points) ? size * NO_PRESSURE_WIDTH : size;
+  const smooth = smoothPoints(points, Math.min(3, Math.max(0.5, width / 2)));
+  if (tool === 'highlighter') return getStroke(smooth, { ...OPTIONS.highlighter, size });
+  if (width !== size) return getStroke(smooth, { ...OPTIONS.pen, thinning: 0, size: width });
+  return getStroke(smooth, { ...OPTIONS.pen, size });
+}
+
+/**
+ * Curva morbida tra i campioni della Pencil (Catmull-Rom centripeta), con un punto ogni `step` circa.
+ * Safari ne manda pochi (il "ciao" vero ne ha 60 in tutto): uniti da segmenti dritti, le lettere venivano a spigoli.
+ * La curva passa per ogni campione, quindi l'inchiostro resta dove l'ha lasciato la punta.
+ */
+export function smoothPoints(points: readonly Point[], step: number): Point[] {
+  const p = points.filter((q, i) => !i || q[0] !== points[i - 1][0] || q[1] !== points[i - 1][1]);
+  if (p.length < 3) return [...p];
+  // Agli estremi la curva prosegue dritta: un punto immaginario, allo specchio del vicino.
+  const mirror = (a: Point, b: Point): Point => [2 * a[0] - b[0], 2 * a[1] - b[1], a[2]];
+  const out: Point[] = [p[0]];
+  for (let i = 0; i < p.length - 1; i++) {
+    const p1 = p[i], p2 = p[i + 1];
+    const p0 = i ? p[i - 1] : mirror(p1, p2), p3 = p[i + 2] ?? mirror(p2, p1);
+    const n = Math.max(1, Math.ceil(Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) / step));
+    for (let k = 1; k <= n; k++) out.push(catmullRom(p0, p1, p2, p3, k / n));
+  }
+  return out;
+}
+
+/** Punto a `u` (0..1) tra p1 e p2 sulla Catmull-Rom centripeta: niente riccioli dove i campioni sono irregolari. */
+function catmullRom(p0: Point, p1: Point, p2: Point, p3: Point, u: number): Point {
+  const knot = (a: Point, b: Point) => Math.max(1e-6, Math.sqrt(Math.hypot(b[0] - a[0], b[1] - a[1])));
+  const t1 = knot(p0, p1), t2 = t1 + knot(p1, p2), t3 = t2 + knot(p2, p3);
+  const t = t1 + (t2 - t1) * u;
+  const mix = (a: number[], b: number[], ta: number, tb: number) =>
+    [((tb - t) * a[0] + (t - ta) * b[0]) / (tb - ta), ((tb - t) * a[1] + (t - ta) * b[1]) / (tb - ta)];
+  const a1 = mix(p0, p1, 0, t1), a2 = mix(p1, p2, t1, t2), a3 = mix(p2, p3, t2, t3);
+  const [x, y] = mix(mix(a1, a2, 0, t2), mix(a2, a3, t1, t3), t1, t2);
+  return [x, y, p1[2] + (p2[2] - p1[2]) * u];
 }
 
 const outlines = new WeakMap<Stroke, number[][]>();

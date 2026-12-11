@@ -226,8 +226,14 @@ export function nearlyStraight(points: readonly Point[], minLen: number, slack: 
   const a = points[0], b = points.at(-1)!;
   const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
   if (len < minLen) return false;
-  let path = 0;
-  for (let i = 1; i < points.length; i++) path += Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1]);
+  // La strada fatta si misura a passi di almeno `slack`: la punta tenuta ferma trema avanti e indietro
+  // di qualche decimo, centinaia di volte in mezzo secondo, e sommando quei tremolii una riga dritta sembrava un giro.
+  let path = 0, from = a;
+  for (const p of points) {
+    const d = Math.hypot(p[0] - from[0], p[1] - from[1]);
+    if (d >= slack) { path += d; from = p; }
+  }
+  path += Math.hypot(b[0] - from[0], b[1] - from[1]);
   const tol = slack + 0.06 * len;
   return path <= 1.25 * len && points.every(([x, y]) => distToSegment({ x, y }, a, b) <= tol);
 }

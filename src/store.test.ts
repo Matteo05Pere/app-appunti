@@ -171,14 +171,14 @@ test('migrazione alla v3: i quaderni restano e le penne preferite si creano una 
   expect(db.verno).toBe(3);
   expect(await db.notebooks.get('n')).toEqual({ id: 'n', folderId: ROOT, title: 'Vecchio', color: '#000', background: 'lined', updatedAt: 1 });
   const of = (list: typeof presets, tool: string) => list.filter((p) => p.tool === tool);
-  expect(of(presets, 'pen').map((p) => p.color)).toEqual(['#1c1c1e', '#1f4e9c', '#d93025']);
+  expect(of(presets, 'pen').map((p) => p.color)).toEqual(['#1c1c1e', '#188038', '#d93025']);
   expect(of(presets, 'highlighter').map((p) => p.color)).toEqual(['#ffe94d', '#7ee081', '#ff8fc7']);
   expect(await loadPresets(db)).toEqual(presets); // la seconda volta non ne aggiunge
 
   // Senza penne (la barra ne tiene sempre una, ma il database può arrivare così da fuori): tornano quelle di partenza.
   await db.presets.bulkDelete(of(presets, 'pen').map((p) => p.id));
   const again = await loadPresets(db);
-  expect(of(again, 'pen').map((p) => p.color)).toEqual(['#1c1c1e', '#1f4e9c', '#d93025']);
+  expect(of(again, 'pen').map((p) => p.color)).toEqual(['#1c1c1e', '#188038', '#d93025']);
   expect(of(again, 'highlighter')).toEqual(of(presets, 'highlighter'));
 });
 

@@ -9,24 +9,28 @@ const TOOLS: { tool: ToolName; label: string }[] = [
   { tool: 'eraser', label: 'Gomma' }, { tool: 'lasso', label: 'Lazo' },
 ];
 
-/** Colori rapidi nel pannello della penna (gli altri dal selettore dell'iPad). */
 /**
- * Colori rapidi, a righe di `PALETTE_COLS` per tinta. I primi colori di sempre tengono il loro codice:
- * è così che tratti e penne già salvati ritrovano il loro nome.
+ * Colori nel pannello: tre di partenza per strumento, gli altri si aggiungono col "+" (selettore dell'iPad)
+ * e si tolgono tenendoli premuti. Valgono per tutti i quaderni e anche per i colori sopra la selezione.
  */
-export const PALETTE: Record<Tool, { color: string; label: string }[]> = {
-  pen: [
-    { color: '#1c1c1e', label: 'Nero' }, { color: '#80868b', label: 'Grigio' }, { color: '#795548', label: 'Marrone' }, { color: '#b8860b', label: 'Ocra' },
-    { color: '#d93025', label: 'Rosso' }, { color: '#9b1b30', label: 'Bordeaux' }, { color: '#d81b60', label: 'Rosa' }, { color: '#e8710a', label: 'Arancione' },
-    { color: '#188038', label: 'Verde' }, { color: '#1b5e20', label: 'Verde scuro' }, { color: '#00897b', label: 'Verde acqua' }, { color: '#8e24aa', label: 'Viola' },
-    { color: '#283593', label: 'Blu notte' }, { color: '#1f4e9c', label: 'Blu scuro' }, { color: '#2f80ed', label: 'Azzurro' }, { color: '#039be5', label: 'Celeste' },
-  ],
-  highlighter: [
-    { color: '#ffe94d', label: 'Giallo' }, { color: '#ffb35c', label: 'Arancione' }, { color: '#ff8fc7', label: 'Rosa' }, { color: '#c79bff', label: 'Viola' }, { color: '#7cc4ff', label: 'Azzurro' },
-    { color: '#7ee081', label: 'Verde' }, { color: '#d6f05a', label: 'Lime' }, { color: '#5fe0d0', label: 'Turchese' }, { color: '#ff8a80', label: 'Corallo' }, { color: '#c8c8cc', label: 'Grigio' },
-  ],
+const DEFAULT_COLORS: Record<Tool, string[]> = {
+  pen: ['#1c1c1e', '#188038', '#d93025'], // nero, verde, rosso
+  highlighter: ['#ffe94d', '#7ee081', '#ff8fc7'], // giallo, verde chiaro, rosa: si leggono bene sopra il nero
 };
-export const PALETTE_COLS: Record<Tool, number> = { pen: 4, highlighter: 5 };
+const MAX_COLORS = 12;
+const COLOR_NAMES: Record<string, string> = {
+  '#1c1c1e': 'Nero', '#188038': 'Verde', '#d93025': 'Rosso', '#1f4e9c': 'Blu scuro',
+  '#ffe94d': 'Giallo', '#7ee081': 'Verde chiaro', '#ff8fc7': 'Rosa',
+};
+export const colorName = (color: string) => COLOR_NAMES[color] ?? 'Colore personalizzato';
+
+export function colorsOf(tool: Tool): string[] {
+  const saved = prefs.get(`colori:${tool}`);
+  const ok = Array.isArray(saved) && saved.length > 0 && saved.every((c) => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c));
+  return ok ? saved as string[] : [...DEFAULT_COLORS[tool]];
+}
+const saveColors = (tool: Tool, colors: string[]) => prefs.set(`colori:${tool}`, colors);
+
 const MAX_PRESETS = 8;
 const NAMES: Record<Tool, string> = { pen: 'Penna', highlighter: 'Evidenziatore' };
 const NEW: Record<Tool, string> = { pen: 'Nuova penna', highlighter: 'Nuovo evidenziatore' };
@@ -78,6 +82,11 @@ export class Toolbar {
     this.hooks = hooks;
     const saved = prefs.get('toolbar') as Partial<State> | undefined;
     this.state = { tool: 'pen', active: {}, lastInk: 'pen', eraser: 'stroke', lasso: 'free', ...saved };
+    // 11 dic: le penne di partenza sono nero, verde, rosso. La blu di partenza mai cambiata diventa verde, una volta sola.
+    if (!prefs.get('penne:verde')) {
+      for (const p of presets) if (p.tool === 'pen' && p.color === '#1f4e9c' && p.size === 3) { p.color = '#188038'; this.store(p); }
+      prefs.set('penne:verde', true);
+    }
 
     const back = iconButton(icons.back, 'Torna alla libreria');
     back.addEventListener('click', () => hooks.back());
@@ -164,7 +173,7 @@ export class Toolbar {
   }
 
   private presetButton(p: Preset, active: boolean) {
-    const name = PALETTE[p.tool].find((c) => c.color === p.color)?.label ?? 'colore personalizzato';
+    const name = colorName(p.color).toLowerCase();
     const b = h('button', {
       type: 'button', class: `preset ${p.tool}`, 'aria-pressed': String(active),
       'aria-label': `${NAMES[p.tool]} ${name}, spessore ${p.size}${active ? ' (tocca di nuovo per cambiarla)' : ''}`,
@@ -216,20 +225,35 @@ export class Toolbar {
       })));
   }
 
-  /** Pannello della penna attiva: colori rapidi, "Altri colori…" (selettore dell'iPad), spessore con anteprima. */
+  /** Pannello della penna attiva: i suoi colori, "+" per aggiungerne (selettore dell'iPad), spessore con anteprima. */
   private openPanel() {
     const p = this.preset;
     if (!p) return;
     const r = SIZE_RANGE[p.tool];
     const preview = h('div', { class: this.dark ? 'preview dark' : 'preview' });
-    const swatches = PALETTE[p.tool].map(({ color, label }) => {
-      const b = h('button', { type: 'button', class: 'swatch-btn', 'aria-label': label });
-      b.style.setProperty('--c', inkColor(color, this.dark));
-      b.addEventListener('click', () => update({ color }));
-      return b;
+    let colors = colorsOf(p.tool);
+    const palette = h('div', { class: 'palette' });
+    const picker = h('input', { type: 'color', value: p.color, 'aria-label': 'Aggiungi un colore' });
+    picker.addEventListener('input', () => update({ color: picker.value })); // mentre si sceglie, la penna lo prova
+    picker.addEventListener('change', () => {
+      if (!colors.includes(picker.value)) { colors = [...colors, picker.value]; saveColors(p.tool, colors); }
+      fillPalette();
     });
-    const picker = h('input', { type: 'color', value: p.color, 'aria-label': 'Altri colori' });
-    picker.addEventListener('input', () => update({ color: picker.value }));
+    const fillPalette = () => {
+      palette.replaceChildren(...colors.map((color) => {
+        const b = h('button', { type: 'button', class: 'swatch-btn', 'aria-label': colorName(color), 'aria-pressed': String(color === p.color) });
+        b.style.setProperty('--c', inkColor(color, this.dark));
+        b.addEventListener('click', () => update({ color }));
+        onLongPress(b, () => { // tenuto premuto: il colore esce dal pannello (ne resta sempre almeno uno)
+          if (colors.length <= 1) return;
+          colors = colors.filter((c) => c !== color);
+          saveColors(p.tool, colors);
+          fillPalette();
+        });
+        return b;
+      }), ...(colors.length < MAX_COLORS ? [h('label', { class: 'swatch-btn add-color', title: 'Aggiungi un colore' }, picker)] : []));
+      palette.querySelector('.add-color')?.insertAdjacentHTML('beforeend', icons.plus); // icona fissa di ui.ts
+    };
     const slider = h('input', { type: 'range', min: String(r.min), max: String(r.max), step: String(r.step), value: String(p.size), 'aria-label': 'Spessore' });
     slider.addEventListener('input', () => update({ size: Number(slider.value) }));
 
@@ -237,13 +261,14 @@ export class Toolbar {
       Object.assign(p, fields);
       this.store(p);
       if (fields.color) picker.value = p.color;
-      swatches.forEach((b, i) => b.setAttribute('aria-pressed', String(PALETTE[p.tool][i].color === p.color)));
-      // Anteprima: un'onda con la pressione che cresce e cala, disegnata con lo stesso motore dei tratti.
-      const pts: Point[] = Array.from({ length: 40 }, (_, i) => [12 + i * 5.5, 22 + Math.sin(i / 4) * 8, 0.3 + 0.5 * Math.sin((i / 39) * Math.PI)]);
+      palette.querySelectorAll('button.swatch-btn').forEach((b, i) => b.setAttribute('aria-pressed', String(colors[i] === p.color)));
+      // Anteprima: un'onda disegnata con lo stesso motore dei tratti, come esce dalla Pencil senza pressione.
+      const pts: Point[] = Array.from({ length: 40 }, (_, i) => [12 + i * 5.5, 22 + Math.sin(i / 4) * 8, 0.5]);
       preview.innerHTML = `<svg viewBox="0 0 240 44" aria-hidden="true"><path d="${svgPath(outline(p.tool, p.size, pts))}" fill="${inkColor(p.color, this.dark)}" fill-opacity="${alphaOf(p.tool)}"/></svg>`;
       this.render();
       this.hooks.changed();
     };
+    fillPalette();
     update({});
     // Dopo update: la fila è stata ridisegnata, il pulsante da cui misurare è quello nuovo.
     const anchor = this.row.querySelector<HTMLElement>('[aria-pressed=true]')!;
@@ -253,8 +278,7 @@ export class Toolbar {
     const close = openPopover(anchor,
       h('div', { class: 'label' }, NAMES[p.tool]),
       preview,
-      h('div', { class: 'palette', style: `--cols: ${PALETTE_COLS[p.tool]}` }, ...swatches),
-      h('label', { class: 'more-colors' }, picker, 'Altri colori…'),
+      palette,
       h('label', { class: 'size' }, h('span', { class: 'label' }, 'Spessore'), slider),
       remove);
     remove.addEventListener('click', () => { close(); this.removePreset(p); });
