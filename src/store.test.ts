@@ -168,7 +168,7 @@ test('migrazione alla v3: i quaderni restano e le penne preferite si creano una 
 
   const db = open(dbName);
   const presets = await loadPresets(db);
-  expect(db.verno).toBe(3);
+  expect(db.verno).toBe(4);
   expect(await db.notebooks.get('n')).toEqual({ id: 'n', folderId: ROOT, title: 'Vecchio', color: '#000', background: 'lined', updatedAt: 1 });
   const of = (list: typeof presets, tool: string) => list.filter((p) => p.tool === tool);
   expect(of(presets, 'pen').map((p) => p.color)).toEqual(['#1c1c1e', '#188038', '#d93025']);
@@ -180,6 +180,26 @@ test('migrazione alla v3: i quaderni restano e le penne preferite si creano una 
   const again = await loadPresets(db);
   expect(of(again, 'pen').map((p) => p.color)).toEqual(['#1c1c1e', '#188038', '#d93025']);
   expect(of(again, 'highlighter')).toEqual(of(presets, 'highlighter'));
+});
+
+test('migrazione alla v4: nella barra restano tre penne e tre evidenziatori, i quaderni non si toccano', async () => {
+  const dbName = name();
+  const v3 = new Dexie(dbName);
+  v3.version(1).stores({ strokes: '++id, pageId' });
+  v3.version(2).stores({ pages: 'id, notebookId', notebooks: 'id', folders: 'id', pdfs: 'id' });
+  v3.version(3).stores({ presets: 'id' });
+  const colors = ['#1c1c1e', '#1f4e9c', '#d93025', '#188038', '#7d3c98', '#e67e22'];
+  await v3.table('presets').bulkAdd(colors.map((color, i) => ({ id: `p${i}`, tool: 'pen', color, size: 3, order: i })));
+  await v3.table('presets').add({ id: 'h', tool: 'highlighter', color: '#00ffff', size: 20, order: 9 });
+  await v3.table('strokes').add({ pageId: 'pg', tool: 'pen', color: '#7d3c98', size: 3, points: [[1, 2, 0.5]] });
+  v3.close();
+
+  const db = open(dbName);
+  const presets = await loadPresets(db);
+  expect(db.verno).toBe(4);
+  expect(presets.filter((p) => p.tool === 'pen').map((p) => p.color)).toEqual(['#1c1c1e', '#188038', '#d93025']);
+  expect(presets.filter((p) => p.tool === 'highlighter').map((p) => p.color)).toEqual(['#ffe94d', '#7ee081', '#ff8fc7']);
+  expect(await db.strokes.count()).toBe(1);
 });
 
 test('annulla subito dopo un tratto lo cancella anche dal database', async () => {

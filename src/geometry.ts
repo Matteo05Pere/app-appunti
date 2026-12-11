@@ -191,13 +191,16 @@ function scribbleAlong(points: readonly Point[], mx: number, my: number, th: num
     }
   }
   knots.push(n - 1);
-  if (knots.length < 5) return false;
+  if (knots.length < 4) return false;
+  // Tre passate sole: contano anche la prima e l'ultima, e devono avanzare tutte nello stesso verso (sotto),
+  // se no un'ellisse girata una volta e mezza attorno a una parola sarebbe uno scarabocchio.
+  const three = knots.length === 4;
 
   // Passate interne (non la prima e l'ultima, spesso a metà): quasi dritte, e di ognuna dove passa a metà strada.
   let straight = 0;
   const middles: number[] = [];
   const advances: number[] = []; // di quanto ogni passata si sposta di traverso, da un'inversione all'altra
-  for (let k = 1; k < knots.length - 2; k++) {
+  for (let k = three ? 0 : 1; k < knots.length - (three ? 1 : 2); k++) {
     const a = knots[k], b = knots[k + 1];
     let len = 0;
     for (let i = a + 1; i <= b; i++) len += dist(points[i - 1], points[i]);
@@ -211,31 +214,34 @@ function scribbleAlong(points: readonly Point[], mx: number, my: number, th: num
   if (straight < 0.75 * middles.length) return false;
   const gaps = middles.slice(1).map((v, i) => Math.abs(v - middles[i])).sort((a, b) => a - b);
   const gap = gaps[Math.floor(gaps.length / 2)];
-  if (gap < dense * range) return true;
   // Girando attorno a una parola le due metà del giro partono e arrivano a metà: non avanzano.
   const way = Math.sign(advances[0]);
-  return gap < sparse * range && advances.every((d) => d * way >= 0.3 * gap);
+  const advancing = advances.every((d) => d * way >= 0.3 * gap);
+  if (gap < dense * range) return !three || advancing;
+  return gap < sparse * range && advancing;
 }
 
 /**
- * Tratto tenuto fermo alla fine: va raddrizzato se è lungo almeno `minLen` e quasi dritto già da sé. Nessun punto
- * più lontano dalla riga di `slack` più il 6% della lunghezza, e senza giri o ritorni indietro: una "C", una "S",
- * una "L" su cui ci si ferma a pensare restano come sono.
+ * Tratto tenuto fermo alla fine: va raddrizzato se è lungo almeno `minLen` e va in una direzione sola, senza tornare
+ * indietro, restando vicino alla riga dall'inizio alla fine: al massimo `slack` più il 15% della lunghezza.
+ * Anche una riga ondulata, che va su e giù attorno alla riga; non un arco, che sta tutto da una parte.
+ * Una "C", una "L", una lettera su cui ci si ferma a pensare restano come sono.
  */
 export function nearlyStraight(points: readonly Point[], minLen: number, slack: number): boolean {
   const a = points[0], b = points.at(-1)!;
   const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
   if (len < minLen) return false;
-  // La strada fatta si misura a passi di almeno `slack`: la punta tenuta ferma trema avanti e indietro
-  // di qualche decimo, centinaia di volte in mezzo secondo, e sommando quei tremolii una riga dritta sembrava un giro.
-  let path = 0, from = a;
-  for (const p of points) {
-    const d = Math.hypot(p[0] - from[0], p[1] - from[1]);
-    if (d >= slack) { path += d; from = p; }
+  const ux = (b[0] - a[0]) / len, uy = (b[1] - a[1]) / len;
+  // La punta tenuta ferma trema avanti e indietro di qualche decimo: entro `slack` non conta come tornare indietro.
+  let far = 0, side = 0, ahead = -Infinity, back = 0;
+  for (const [x, y] of points) {
+    const along = (x - a[0]) * ux + (y - a[1]) * uy, across = (y - a[1]) * ux - (x - a[0]) * uy;
+    far = Math.max(far, Math.abs(across));
+    side += across / points.length;
+    ahead = Math.max(ahead, along);
+    back = Math.max(back, ahead - along);
   }
-  path += Math.hypot(b[0] - from[0], b[1] - from[1]);
-  const tol = slack + 0.06 * len;
-  return path <= 1.25 * len && points.every(([x, y]) => distToSegment({ x, y }, a, b) <= tol);
+  return far <= slack + 0.15 * len && Math.abs(side) <= 0.05 * len && back <= slack + 0.05 * len;
 }
 
 /** Entro questi gradi da orizzontale o verticale, la riga diventa perfettamente orizzontale o verticale. */

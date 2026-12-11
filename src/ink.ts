@@ -28,12 +28,24 @@ const NO_PRESSURE_WIDTH = 0.5;
 /** La pressione vera c'è solo se cambia: le penne senza sensore (e il mouse) mandano sempre lo stesso valore. */
 const hasPressure = (points: Point[]) => points.some((p) => p[2] !== points[0][2]);
 
+/**
+ * Un tocco veloce della Pencil (il puntino della i, un accento, un punto) è più corto di due volte la riga: senza
+ * pressione diventava un granello largo quanto la riga, quasi invisibile. Diventa un puntino tondo largo il doppio.
+ */
+function dot(points: Point[], width: number): number[][] | null {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [x, y] of points) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+  if (Math.max(x1 - x0, y1 - y0) >= 2 * width) return null; // la Pencil si sposta di qualche pixel anche in un tocco
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+  return Array.from({ length: 16 }, (_, i) => [cx + width * Math.cos((i * Math.PI) / 8), cy + width * Math.sin((i * Math.PI) / 8)]);
+}
+
 /** Contorno del tratto (poligono): lo stesso mentre si scrive, sul canvas e nell'export PDF. */
 export function outline(tool: Tool, size: number, points: Point[]): number[][] {
   const width = tool === 'pen' && !hasPressure(points) ? size * NO_PRESSURE_WIDTH : size;
   const smooth = smoothPoints(points, Math.min(3, Math.max(0.5, width / 2)));
   if (tool === 'highlighter') return getStroke(smooth, { ...OPTIONS.highlighter, size });
-  if (width !== size) return getStroke(smooth, { ...OPTIONS.pen, thinning: 0, size: width });
+  if (width !== size) return dot(points, width) ?? getStroke(smooth, { ...OPTIONS.pen, thinning: 0, size: width });
   return getStroke(smooth, { ...OPTIONS.pen, size });
 }
 

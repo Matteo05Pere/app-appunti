@@ -32,6 +32,17 @@ test('curva morbida: i doppioni della Pencil non fanno riccioli, e un puntino re
   expect(smoothPoints([[3, 3, 0.5]], 1)).toEqual([[3, 3, 0.5]]);
 });
 
+test('un tocco veloce della Pencil fa un puntino tondo largo il doppio della riga, uno o tre campioni che siano', () => {
+  const wide = (o: number[][]) => [Math.max(...o.map((p) => p[0])) - Math.min(...o.map((p) => p[0])), Math.max(...o.map((p) => p[1])) - Math.min(...o.map((p) => p[1]))];
+  // Come i tocchi veri sull'iPad: fermi, o spostati di 1-3 pixel (fino a 1,5 nella pagina) mentre la punta tocca.
+  for (const pts of [[[100, 100, 0.12]], [[100, 100, 0.12], [100.4, 100.3, 0.12], [100.6, 100.1, 0.12]], [[100, 100, 0.12], [101, 99.5, 0.12], [101.5, 99, 0.12]]] as Point[][]) {
+    const [w, h] = wide(outline('pen', 3, pts)); // riga larga 1,5
+    expect(w).toBeCloseTo(3, 1);
+    expect(h).toBeCloseTo(3, 0);
+  }
+  expect(wide(outline('pen', 3, [[100, 100, 0.12], [104, 100, 0.12]]))[0]).toBeGreaterThan(5); // un trattino resta un trattino
+});
+
 test('penna con la pressione vera: lo spessore la segue', () => {
   expect(outline('pen', 3, curve((i) => 0.2 + i / 60))).not.toEqual(outline('pen', 3, curve((i) => 0.9 - i / 60)));
 });

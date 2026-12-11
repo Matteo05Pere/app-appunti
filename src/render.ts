@@ -1,5 +1,5 @@
 import type { Camera, XY } from './camera';
-import { boxOf, type Box, type Placed } from './geometry';
+import { boxOf, unionBox, type Box, type Placed } from './geometry';
 import { alphaOf, inkColor, outline, paintOrder, strokeOutline, svgPath } from './ink';
 import { paper, paperColors } from './paper';
 import type { Background, PageRec, Point, Stroke, Tool } from './store';
@@ -64,11 +64,19 @@ const MAX_IMAGE_PIXELS = 12_000_000;
  * tutti i tratti di una pagina piena (~1.400) costa ~70 ms, 4 fotogrammi fermi a ogni lettera.
  */
 export class PageImages {
-  private images = new Map<string, { canvas: HTMLCanvasElement; px: number; fresh: boolean }>();
+  // `area`: il pezzo della pagina da rifare, se è cambiato solo quello.
+  private images = new Map<string, { canvas: HTMLCanvasElement; px: number; fresh: boolean; area?: Box }>();
 
-  /** Il contenuto è cambiato: la pagina (o tutte) si ridisegna la prossima volta che serve. */
-  invalidate(pageId?: string) {
-    for (const [id, im] of this.images) if (!pageId || id === pageId) im.fresh = false;
+  /**
+   * Il contenuto è cambiato: la pagina (o tutte) si ridisegna la prossima volta che serve. Con `area`, solo quel pezzo:
+   * lo scarabocchio che cancella mentre si fa non deve ridisegnare tutta la pagina a ogni parola.
+   */
+  invalidate(pageId?: string, area?: Box) {
+    for (const [id, im] of this.images) {
+      if (pageId && id !== pageId) continue;
+      if (area && pageId && im.fresh) im.area = im.area ? unionBox([im.area, area]) : area;
+      else im.fresh = false;
+    }
   }
 
   /** Tratto di penna appena scritto: si aggiunge sopra l'immagine (se non è aggiornata, la si rifà comunque con lui). */
@@ -81,10 +89,27 @@ export class PageImages {
   }
 
   /** L'immagine aggiornata della pagina, o undefined se a questa scala sarebbe troppo grande. */
-  get(page: PageRec, px: number, sharp: boolean, draw: (ctx: CanvasRenderingContext2D) => void): HTMLCanvasElement | undefined {
+  get(page: PageRec, px: number, sharp: boolean, draw: (ctx: CanvasRenderingContext2D, only?: Box) => void): HTMLCanvasElement | undefined {
     if (page.w * px * page.h * px > MAX_IMAGE_PIXELS) { this.drop(page.id); return undefined; }
     let im = this.images.get(page.id);
-    if (im && im.fresh && (im.px === px || !sharp)) return im.canvas;
+    if (im && im.fresh && (im.px === px || !sharp)) {
+      if (im.area) {
+        // Su pixel interi dell'immagine: sui bordi del pezzo rifatto non restano aloni.
+        const a = im.area, k = im.px, x = Math.floor(a.x * k) / k, y = Math.floor(a.y * k) / k;
+        const only = { x, y, w: Math.ceil((a.x + a.w) * k) / k - x, h: Math.ceil((a.y + a.h) * k) / k - y };
+        const ctx = im.canvas.getContext('2d')!;
+        ctx.save();
+        ctx.setTransform(k, 0, 0, k, 0, 0);
+        ctx.beginPath();
+        ctx.rect(only.x, only.y, only.w, only.h);
+        ctx.clip();
+        draw(ctx, only);
+        ctx.restore();
+        im.area = undefined;
+      }
+      return im.canvas;
+    }
+    if (im) im.area = undefined;
     if (!im) this.images.set(page.id, (im = { canvas: document.createElement('canvas'), px, fresh: false }));
     im.canvas.width = Math.ceil(page.w * px);
     im.canvas.height = Math.ceil(page.h * px);
@@ -122,7 +147,7 @@ export function drawPages(ctx: CanvasRenderingContext2D, cam: Camera, layer: Pag
     ctx.fillStyle = '#0000001a';
     ctx.fillRect(1, 2, w, h);
     const px = cam.scale * devicePixelRatio;
-    const image = layer.images.get(q.page, px, layer.sharp, (c) => drawPage(c, q.page, layer));
+    const image = layer.images.get(q.page, px, layer.sharp, (c, only) => drawPage(c, q.page, layer, only));
     if (image && image.width === Math.ceil(w * px)) {
       // Alla stessa scala: copia pixel per pixel, su pixel interi (nitida, e la copia più veloce).
       ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -189,7 +214,7 @@ function drawPaper(ctx: CanvasRenderingContext2D, bg: Background, dark: boolean,
 
 export interface Live {
   dark?: boolean;
-  ink?: { q: Placed; tool: Tool; color: string; size: number; points: Point[] };
+  ink?: { q: Placed; tool: Tool; color: string; size: number; points: Point[]; ahead?: Point[] };
   lasso?: { q: Placed; poly: XY[] };
   selection?: { q: Placed; strokes: Stroke[]; box: Box; dx: number; dy: number; k: number };
   eraser?: { at: XY; r: number };
@@ -215,6 +240,11 @@ export function drawLive(ctx: CanvasRenderingContext2D, cam: Camera, live: Live)
     ctx.globalAlpha = alphaOf(ink.tool);
     ctx.fillStyle = inkColor(ink.color, darkOn(ink.q.page, live.dark));
     ctx.fill(toPath(outline(ink.tool, ink.size, ink.points))); // uguale a quello che resta quando si stacca
+    // La punta prevista, a parte: il tratto già scritto non cambia quando la previsione si corregge.
+    // Solo se è più lunga della riga è larga, se no il contorno di due punti vicini sarebbe un puntino tondo.
+    const tip = ink.ahead && [...ink.points.slice(-3), ...ink.ahead];
+    const [lx, ly] = ink.points.at(-1)!, [ax, ay] = ink.ahead?.at(-1) ?? [lx, ly];
+    if (tip && Math.hypot(ax - lx, ay - ly) >= ink.size) ctx.fill(toPath(outline(ink.tool, ink.size, tip)));
     ctx.restore();
   }
   if (lasso) {

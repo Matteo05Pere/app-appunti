@@ -138,6 +138,33 @@ test('scarabocchio su e giù veloce con poche passate sopra una parola appena sc
   }
 });
 
+test('bastano tre passate: avanti, indietro, avanti, o su, giù, su lungo la parola', () => {
+  expect(isScribble(zigzag(3))).toBe(true);
+  for (const h of [15, 20, 25]) expect(erases(quickUpDown(3, h), ciaoAt()), `3 passate alte ${h}`).toBe(6);
+});
+
+test('cerchiare stretto una parola, una volta o una volta e mezza, toccando le lettere: non la cancella', () => {
+  const b = bbox(ciaoAt().flatMap((w) => w.points)), cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+  for (const turns of [1, 1.25, 1.5]) {
+    const ring = sample((u) => [cx + (b.w / 2) * Math.cos(u * turns * 2 * Math.PI), cy + (b.h / 2) * Math.sin(u * turns * 2 * Math.PI)])
+      .map(([x, y]) => [x, y, 0.12] as Point);
+    expect(erases(ring, ciaoAt()), `${turns} giri`).toBeLessThanOrEqual(0);
+  }
+});
+
+test('una "N" e una "Z" scritte dopo la parola o sotto: restano inchiostro, la parola resta', () => {
+  const b = bbox(ciaoAt().flatMap((w) => w.points));
+  const N = (x: number, y: number, w: number, h: number): Point[] => [[x, y + h], [x, y], [x + w, y + h], [x + w, y]].flatMap(([px, py], i, all) =>
+    i ? Array.from({ length: 12 }, (_, k) => [all[i - 1][0] + ((px - all[i - 1][0]) * (k + 1)) / 12, all[i - 1][1] + ((py - all[i - 1][1]) * (k + 1)) / 12, 0.12] as Point) : [[px, py, 0.12] as Point]);
+  const Z = (x: number, y: number, w: number, h: number) => N(x, y, w, h).map(([px, py, p]) => [x + (py - y) * (w / h), y + (px - x) * (h / w), p] as Point);
+  for (const letter of [N, Z]) {
+    for (const [w, h] of [[14, 20], [20, 20], [30, 20]]) {
+      expect(erases(letter(b.x + b.w + 6, b.y, w, h), ciaoAt()), `${letter.name} ${w}x${h} dopo`).toBeLessThanOrEqual(0);
+      expect(erases(letter(b.x, b.y + b.h + 6, w, h), ciaoAt()), `${letter.name} ${w}x${h} sotto`).toBeLessThanOrEqual(0);
+    }
+  }
+});
+
 test('scarabocchio su una parola lunga con poche passate, più distanti che alte: la cancella tutta', () => {
   const long = [0, 66, 132].flatMap((dx) => ciaoAt(dx)); // "ciao ciao ciao", lunga 187 e alta 20
   for (const passes of [5, 6, 8]) {
@@ -170,7 +197,6 @@ test('scarabocchio: cerchiare una parola, scrivere, tirare una riga no', () => {
   expect(isScribble(loops(3, 40, 40))).toBe(false); // cerchio ripassato 3 volte
   expect(isScribble(loops(3, 60, 15))).toBe(false); // ellisse schiacciata attorno a una parola
   expect(isScribble(loops(1.2, 100, 15))).toBe(false); // un giro (e un pezzo) attorno a una parola lunga
-  expect(isScribble(zigzag(3))).toBe(false); // solo due inversioni: una "N", non uno scarabocchio
   expect(isScribble(sample((u) => [100 + u * 200, 100 + u * 5]))).toBe(false); // riga
 });
 
@@ -215,9 +241,18 @@ test('tenere ferma la penna: si raddrizza una riga quasi dritta e lunga, non una
   const arc = (deg: number) => sample((u) => [200 + 60 * Math.cos(Math.PI / 2 + u * deg * Math.PI / 180), 100 - 60 * Math.sin(Math.PI / 2 + u * deg * Math.PI / 180)]);
   expect(nearlyStraight(arc(180), 40, 3)).toBe(false); // "C"
   expect(nearlyStraight(arc(60), 40, 3)).toBe(false); // curva larga
-  expect(nearlyStraight(sample((u) => [100 + u * 200, 100 + Math.sin(u * 2 * Math.PI) * 30]), 40, 3)).toBe(false); // "S" sdraiata
+  expect(nearlyStraight(sample((u) => [100 + u * 60, 100 + Math.sin(u * 2 * Math.PI) * 25]), 40, 3)).toBe(false); // "S" sdraiata
   expect(nearlyStraight([...sample((u) => [100, 100 + u * 100]), ...sample((u) => [100 + u * 100, 200])], 40, 3)).toBe(false); // "L"
   expect(nearlyStraight([...sample((u) => [100 + u * 200, 100]), ...sample((u) => [300 - u * 150, 100])], 40, 3)).toBe(false); // avanti e indietro
+});
+
+test('tenere ferma la penna su una riga ondulata: diventa dritta anche lei, se va su e giù attorno alla riga', () => {
+  // Come le due fatte sull'iPad: 3 onde basse (5% della lunghezza) e 4 onde più alte (12%).
+  expect(nearlyStraight(sample((u) => [100 + u * 380, 100 + Math.sin(u * 6 * Math.PI) * 18]), 40, 3)).toBe(true);
+  expect(nearlyStraight(sample((u) => [100 + u * 600, 100 + Math.sin(u * 8 * Math.PI) * 70]), 40, 3)).toBe(true);
+  expect(nearlyStraight(sample((u) => [100 + u * 600, 100 + Math.sin(u * 8 * Math.PI) * 120]), 40, 3)).toBe(false); // onde troppo alte
+  // Scarabocchio avanti e indietro lungo la riga, tenuto fermo alla fine: torna indietro, resta scarabocchio.
+  expect(nearlyStraight(sample((u) => [100 + u * 200 + Math.sin(u * 12 * Math.PI) * 60, 100 + u * 4]), 40, 3)).toBe(false);
 });
 
 test('riga dritta: quasi orizzontale o verticale diventa perfetta, obliqua resta obliqua', () => {

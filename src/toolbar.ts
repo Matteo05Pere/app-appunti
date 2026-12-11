@@ -82,11 +82,6 @@ export class Toolbar {
     this.hooks = hooks;
     const saved = prefs.get('toolbar') as Partial<State> | undefined;
     this.state = { tool: 'pen', active: {}, lastInk: 'pen', eraser: 'stroke', lasso: 'free', ...saved };
-    // 11 dic: le penne di partenza sono nero, verde, rosso. La blu di partenza mai cambiata diventa verde, una volta sola.
-    if (!prefs.get('penne:verde')) {
-      for (const p of presets) if (p.tool === 'pen' && p.color === '#1f4e9c' && p.size === 3) { p.color = '#188038'; this.store(p); }
-      prefs.set('penne:verde', true);
-    }
 
     const back = iconButton(icons.back, 'Torna alla libreria');
     back.addEventListener('click', () => hooks.back());

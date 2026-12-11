@@ -1,6 +1,6 @@
 import { clamp, fitWidth, pinch, recenter, toPage, zoomRange, type Camera, type XY } from './camera';
 import { Doc } from './doc';
-import { bbox, cutStroke, erasedByScribble, isScribble, lassoed, layout, nearlyStraight, pageAt, round, straightLine, touches, transform, unionBox, type Placed } from './geometry';
+import { bbox, boxOf, cutStroke, erasedByScribble, isScribble, lassoed, layout, nearlyStraight, pageAt, round, straightLine, touches, transform, unionBox, type Placed } from './geometry';
 import { inkColor, strokeOutline } from './ink';
 import { BACKGROUNDS } from './paper';
 import { HANDLE_RADIUS, PageImages, drawLive, drawNewStroke, drawPages, resize, selectionBox, type Live } from './render';
@@ -18,6 +18,8 @@ const MOVE_PX = 12;
 const PALM_MS = 300;
 /** Un tocco fermo da più di così quando arrivano altre dita è il palmo appoggiato: non conta più. */
 const PALM_REST_MS = 500;
+/** Annulla e ripeti col tocco solo se la Pencil è ferma da tanto: spostando la mano, il palmo tocca in due punti come due dita. */
+const TAP_AFTER_PEN_MS = 1000;
 /** Dopo questo tempo senza zoom le pagine si ridisegnano nitide alla scala nuova. */
 const SHARP_AFTER_MS = 180;
 /** Punta ferma a fine tratto per tanto così: il tratto diventa una riga dritta (come Note, Notability, GoodNotes). */
@@ -30,6 +32,10 @@ const STRAIGHT_MIN_PX = 50;
 const DUPLICATE_OFFSET = 24;
 /** Un lazo più piccolo di così (pixel dello schermo) è un tocco: lì si offre "Incolla". */
 const TAP_LASSO_PX = 12;
+/** Quanto avanti si disegna la punta prevista da Safari: circa un fotogramma. */
+const AHEAD_MS = 20;
+/** Ogni quanto si guarda se il tratto in corso è uno scarabocchio (costa: confronta coi tratti della pagina). */
+const SCRIBBLE_CHECK_MS = 50;
 
 type Copied = Pick<Stroke, 'tool' | 'color' | 'size' | 'points'>;
 const CLIPBOARD = 'appunti:copiati';
@@ -51,7 +57,10 @@ export interface EditorHost {
 
 type Gesture =
   // `straight`: la punta è rimasta ferma e il tratto è diventato una riga, che ora segue la punta restando dritta.
-  | { kind: 'ink'; id: number; q: Placed; points: Point[]; straight?: { step: number; pressure: number }; tool: Tool; color: string; size: number }
+  // `scribbled`: i tratti che lo scarabocchio in corso sta già cancellando (nascosti finché non si stacca).
+  // `ahead`: dove Safari prevede che sarà la punta tra un istante; si disegna in punta e basta, non si salva.
+  | { kind: 'ink'; id: number; q: Placed; points: Point[]; straight?: { step: number; pressure: number }; tool: Tool; color: string; size: number;
+      scribbled?: Stroke[]; checked?: number; ahead?: Point[] }
   // Gomma parziale: per ogni tratto tagliato l'originale (nascosto) e i pezzi che ne restano.
   | { kind: 'erase'; id: number; erased: Stroke[]; at: XY; cut?: Map<number, { q: Placed; orig: Stroke; pieces: Stroke[] }> }
   // Lazo a rettangolo: `from` è l'angolo di partenza e il poligono è il rettangolo fino al punto attuale.
@@ -160,6 +169,13 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
     images.invalidate(pageId);
     schedule(true);
   }
+  /** Solo il pezzo di pagina dove stanno questi tratti. */
+  function redrawArea(pageId: string, strokes: readonly Stroke[]) {
+    if (!strokes.length) return;
+    const b = unionBox(strokes.map(boxOf)), m = Math.max(...strokes.map((s) => s.size)) + 2;
+    images.invalidate(pageId, { x: b.x - m, y: b.y - m, w: b.w + 2 * m, h: b.h + 2 * m });
+    schedule(true);
+  }
   // Durante lo zoom le immagini delle pagine si stirano; ferme le dita, si rifanno nitide alla scala nuova.
   let zoomAt = -Infinity, sharpTimer = 0;
   function zoomed() {
@@ -231,6 +247,13 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
     lay = layout(doc.pages);
     refresh();
     setCam(cam); // una pagina tolta può lasciare la vista oltre la fine del quaderno
+  }
+  let noteEl: HTMLElement | null = null;
+  function note(text: string) {
+    noteEl?.remove();
+    const el = noteEl = h('div', { class: 'note glass', role: 'status' }, text);
+    root.append(el);
+    setTimeout(() => el.remove(), 1200);
   }
   function undo() { endGesture(); clearSelection(); doc.undo(); afterChange(); }
   function redo() { endGesture(); clearSelection(); doc.redo(); afterChange(); }
@@ -399,6 +422,7 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
       if (d) { path += d; steps++; }
     });
     g.straight = { step: Math.max(0.5, path / steps), pressure };
+    g.ahead = undefined;
     lineTo(g, g.points.at(-1)!);
     schedule();
   }
@@ -464,13 +488,40 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
     if (hit) redraw(q.page.id);
   }
 
+  function predicted(e: PointerEvent, g: Extract<Gesture, { kind: 'ink' }>): Point[] {
+    const pressure = g.points.at(-1)![2];
+    // Solo il primo pezzetto di futuro: più avanti la previsione sbaglia e la punta andrebbe avanti e indietro.
+    return (e.getPredictedEvents?.() ?? []).filter((ev) => ev.timeStamp - e.timeStamp <= AHEAD_MS).slice(0, 3)
+      .map((ev) => { const [x, y] = pointOf(ev, g.q); return [x, y, pressure]; });
+  }
+
+  /** Lo scarabocchio cancella già mentre si fa: appena è riconosciuto, i tratti sotto spariscono. Staccando si conferma. */
+  function liveScribble(g: Extract<Gesture, { kind: 'ink' }>, t: number) {
+    if (g.points.length < 8 || t - (g.checked ?? -Infinity) < SCRIBBLE_CHECK_MS) return;
+    g.checked = t;
+    const erased = isScribble(g.points) ? erasedByScribble(doc.strokesOn(g.q.page.id), g.points, g.size / 2) : [];
+    const before = g.scribbled ?? [];
+    if (erased.length === before.length && erased.every((s, i) => s === before[i])) return;
+    for (const s of before) hidden.delete(s.id);
+    for (const s of erased) hidden.add(s.id);
+    g.scribbled = erased;
+    redrawArea(g.q.page.id, [...before, ...erased]);
+  }
+
   function endInk(g: Extract<Gesture, { kind: 'ink' }>) {
     const { q, tool, color, size, points } = g;
+    const shown = g.scribbled ?? []; // tratti nascosti dallo scarabocchio mentre si faceva
+    for (const s of shown) hidden.delete(s.id);
     // Scarabocchio sopra dei tratti: li cancella interi, e lo scarabocchio non resta.
     if (isScribble(points)) {
       const erased = erasedByScribble(doc.strokesOn(q.page.id), points, size / 2);
-      if (erased.length) return commit({ before: erased, after: [] });
+      if (erased.length) {
+        doc.commit({ before: erased, after: [] });
+        refresh();
+        return redrawArea(q.page.id, [...shown, ...erased]); // le pagine non cambiano: basta rifare quel pezzo
+      }
     }
+    redrawArea(q.page.id, shown); // alla fine non era uno scarabocchio: i tratti tornano
     const stroke: Stroke = { id: doc.newStrokeId(), pageId: q.page.id, tool, color, size, points };
     // Si scrive sull'ultima pagina: se ne aggiunge una sotto. Stessa modifica del tratto, così "annulla" toglie entrambi.
     const last = doc.pages.at(-1)!;
@@ -607,8 +658,10 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
     // La Pencil campiona a 240 Hz: gli eventi intermedi arrivano solo qui.
     const events = e.getCoalescedEvents?.() ?? [];
     for (const ev of events.length ? events : [e]) moveGesture(ev);
-    // Niente punti previsti da Safari: andavano avanti e poi tornavano indietro, e l'inchiostro sembrava inseguire la punta.
-    if (gesture.kind === 'ink' && !gesture.straight) watchHold(e);
+    if (gesture.kind === 'ink' && !gesture.straight) { watchHold(e); liveScribble(gesture, e.timeStamp); }
+    // Dove Safari prevede la punta tra un istante: si disegna in punta, così l'inchiostro non resta indietro.
+    // Non per l'evidenziatore (trasparente: dove la punta prevista si sovrappone sarebbe più scuro), né per la riga dritta.
+    if (gesture.kind === 'ink') gesture.ahead = gesture.tool === 'pen' && !gesture.straight ? predicted(e, gesture) : undefined;
     schedule();
   });
 
@@ -621,9 +674,10 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
       if (!fingers.size && session) {
         const t = session;
         session = null;
-        if (!t.moved && !gesture && e.timeStamp - t.t < TAP_MS && t.last - t.t < TAP_TOGETHER_MS) {
-          if (t.max === 2) undo();
-          else if (t.max === 3) redo();
+        if (!t.moved && !gesture && e.timeStamp - t.t < TAP_MS && t.last - t.t < TAP_TOGETHER_MS && t.t - penAt >= TAP_AFTER_PEN_MS) {
+          // Detto a voce: se a farlo è stato il palmo, si vede subito perché è sparito un tratto.
+          if (t.max === 2 && doc.canUndo) { undo(); note('Annullato'); }
+          else if (t.max === 3 && doc.canRedo) { redo(); note('Ripetuto'); }
         }
       }
       return;

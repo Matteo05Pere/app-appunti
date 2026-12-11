@@ -76,6 +76,8 @@ export class NotesDB extends Dexie {
       });
     // v3: penne preferite (create la prima volta che servono, vedi loadPresets) e carta scura (campo facoltativo).
     this.version(3).stores({ presets: 'id' });
+    // v4 (11 dic): nella barra tre penne e tre evidenziatori, quelli di partenza (vedi loadPresets); le altre si riaggiungono col "+".
+    this.version(4).stores({}).upgrade((tx) => tx.table('presets').clear());
   }
 }
 
