@@ -1,9 +1,9 @@
 import { clamp, fitWidth, pinch, recenter, toPage, zoomRange, type Camera, type XY } from './camera';
 import { Doc } from './doc';
-import { bbox, cutStroke, erasedByScribble, isScribble, lassoed, layout, pageAt, round, touches, transform, unionBox, type Placed } from './geometry';
+import { bbox, cutStroke, erasedByScribble, isScribble, lassoed, layout, nearlyStraight, pageAt, round, straightLine, touches, transform, unionBox, type Placed } from './geometry';
 import { inkColor, strokeOutline } from './ink';
 import { BACKGROUNDS } from './paper';
-import { HANDLE_RADIUS, drawLive, drawPages, resize, selectionBox, type Live } from './render';
+import { HANDLE_RADIUS, PageImages, drawLive, drawNewStroke, drawPages, resize, selectionBox, type Live } from './render';
 import { loadPresets, newId, type NotesDB, type PageRec, type Point, type Stroke, type Tool } from './store';
 import { PALETTE, Toolbar } from './toolbar';
 import { askText, h, iconButton, icons, openPopover, prefs } from './ui';
@@ -18,6 +18,28 @@ const MOVE_PX = 12;
 const PALM_MS = 300;
 /** Un tocco fermo da più di così quando arrivano altre dita è il palmo appoggiato: non conta più. */
 const PALM_REST_MS = 500;
+/** Dopo questo tempo senza zoom le pagine si ridisegnano nitide alla scala nuova. */
+const SHARP_AFTER_MS = 180;
+/** Punta ferma a fine tratto per tanto così: il tratto diventa una riga dritta (come Note, Notability, GoodNotes). */
+const HOLD_MS = 500;
+/** La punta conta come ferma finché resta entro questi pixel: tenuta in mano non sta mai ferma del tutto. */
+const HOLD_MOVE_PX = 5;
+/** Si raddrizzano solo tratti lunghi almeno così sullo schermo (~1 cm sull'iPad): le lettere no. */
+const STRAIGHT_MIN_PX = 50;
+/** Di quanto si sposta la copia fatta con "Duplica", in punti della pagina: abbastanza da vedere che sono due. */
+const DUPLICATE_OFFSET = 24;
+/** Un lazo più piccolo di così (pixel dello schermo) è un tocco: lì si offre "Incolla". */
+const TAP_LASSO_PX = 12;
+
+type Copied = Pick<Stroke, 'tool' | 'color' | 'size' | 'points'>;
+const CLIPBOARD = 'appunti:copiati';
+// In memoria per questo avvio, e su localStorage perché resti anche se l'iPad chiude l'app; vale tra quaderni diversi.
+let copied: Copied[] | undefined;
+function clipboard(): Copied[] | undefined {
+  if (copied) return copied;
+  const saved = prefs.get(CLIPBOARD);
+  return Array.isArray(saved) && saved.every((s) => Array.isArray(s?.points)) ? (copied = saved as Copied[]) : undefined;
+}
 
 export interface EditorHost {
   back(folderId: string): void;
@@ -28,7 +50,9 @@ export interface EditorHost {
 }
 
 type Gesture =
-  | { kind: 'ink'; id: number; q: Placed; points: Point[]; tool: Tool; color: string; size: number }
+  // `ahead`: dove Safari prevede che la punta sarà tra un istante; si disegna e basta, non si salva.
+  // `straight`: la punta è rimasta ferma e il tratto è diventato una riga, che ora segue la punta restando dritta.
+  | { kind: 'ink'; id: number; q: Placed; points: Point[]; ahead?: Point[]; straight?: { step: number; pressure: number }; tool: Tool; color: string; size: number }
   // Gomma parziale: per ogni tratto tagliato l'originale (nascosto) e i pezzi che ne restano.
   | { kind: 'erase'; id: number; erased: Stroke[]; at: XY; cut?: Map<number, { q: Placed; orig: Stroke; pieces: Stroke[] }> }
   // Lazo a rettangolo: `from` è l'angolo di partenza e il poligono è il rettangolo fino al punto attuale.
@@ -60,25 +84,30 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
     undo: () => undo(),
     redo: () => redo(),
     more: (anchor) => openMenu(anchor),
-    changed: () => { if (toolbar.tool !== 'lasso') clearSelection(); },
+    changed: () => { if (toolbar.tool !== 'lasso') { clearSelection(); pasteAt = null; schedule(); } },
     error: (what, e) => host.error(what, e),
   });
 
   const selDelete = iconButton(icons.trash, 'Elimina selezione');
-  const selbar = h('div', { class: 'selbar glass', hidden: '' });
+  const selDuplicate = h('button', { type: 'button' }, 'Duplica');
+  const selCopy = h('button', { type: 'button' }, 'Copia');
+  const selColors = h('div', { class: 'sel-colors' });
+  const selbar = h('div', { class: 'selbar glass', hidden: '' }, h('div', { class: 'sel-actions' }, selDuplicate, selCopy, selDelete), selColors);
+  const pasteBtn = h('button', { type: 'button', class: 'paste glass', hidden: '' }, 'Incolla');
   /** Selezione di soli evidenziatori: colori dell'evidenziatore; altrimenti quelli della penna, che cambiano solo i tratti a penna. */
   function fillSelbar(strokes: Stroke[]) {
     const tool: Tool = strokes.every((s) => s.tool === 'highlighter') ? 'highlighter' : 'pen';
-    selbar.replaceChildren(...PALETTE[tool].map(({ color, label }) => {
+    selColors.style.setProperty('--cols', String(PALETTE[tool].length / 2));
+    selColors.replaceChildren(...PALETTE[tool].map(({ color, label }) => {
       const b = h('button', { type: 'button', class: 'swatch-btn', 'aria-label': label });
       b.style.setProperty('--c', inkColor(color, !!doc.notebook.dark));
       b.addEventListener('click', () => recolorSelection(color, tool));
       return b;
-    }), selDelete);
+    }));
   }
 
   const pageCount = h('div', { class: 'pagecount glass' });
-  const editor = h('div', { class: 'editor' }, pageCanvas, liveCanvas, selbar, pageCount, toolbar.el);
+  const editor = h('div', { class: 'editor' }, pageCanvas, liveCanvas, selbar, pasteBtn, pageCount, toolbar.el);
   root.replaceChildren(editor);
 
   // ---------- stato ----------
@@ -105,7 +134,12 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
   let penAt = -Infinity;
   let loaded = true;
 
-  const setCam = (c: Camera) => { cam = clamp(c, lay.w, lay.h, { ...viewport, top: top() }); schedule(true); };
+  const setCam = (c: Camera) => {
+    const before = cam.scale;
+    cam = clamp(c, lay.w, lay.h, { ...viewport, top: top() });
+    if (cam.scale !== before) zoomed();
+    schedule(true);
+  };
   const docPoint = (e: { clientX: number; clientY: number }) => toPage(cam, { x: e.clientX, y: e.clientY });
   const local = (p: XY, q: Placed): XY => ({ x: p.x - q.x, y: p.y - q.y });
   const pointOf = (e: PointerEvent, q: Placed): Point => {
@@ -116,9 +150,22 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
   // ---------- disegno ----------
   let raf = 0;
   let pageDirty = true;
+  const images = new PageImages();
   function schedule(pageToo = false) {
     pageDirty ||= pageToo;
     raf ||= requestAnimationFrame(frame);
+  }
+  /** Il contenuto delle pagine è cambiato (non solo dove sono): le loro immagini si rifanno. */
+  function redraw(pageId?: string) {
+    images.invalidate(pageId);
+    schedule(true);
+  }
+  // Durante lo zoom le immagini delle pagine si stirano; ferme le dita, si rifanno nitide alla scala nuova.
+  let zoomAt = -Infinity, sharpTimer = 0;
+  function zoomed() {
+    zoomAt = performance.now();
+    clearTimeout(sharpTimer);
+    sharpTimer = setTimeout(() => schedule(true), SHARP_AFTER_MS + 20);
   }
   function frame() {
     raf = 0;
@@ -133,18 +180,30 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
         dark: doc.notebook.dark,
         strokesOf: (id) => doc.strokesOn(id),
         hidden,
-        pdfImage: (page) => host.pdfImage(db, page, cam.scale * devicePixelRatio, () => schedule(true)),
+        pdfImage: (page) => host.pdfImage(db, page, cam.scale * devicePixelRatio, () => redraw(page.id)),
+        images,
+        sharp: performance.now() - zoomAt >= SHARP_AFTER_MS,
       });
     }
     drawLive(liveCtx, cam, {
       dark: doc.notebook.dark,
-      ink: gesture?.kind === 'ink' ? gesture : undefined,
+      ink: gesture?.kind === 'ink' ? { ...gesture, points: gesture.ahead ? [...gesture.points, ...gesture.ahead] : gesture.points } : undefined,
       lasso: gesture?.kind === 'lasso' ? gesture : undefined,
       selection: selection ?? undefined,
       eraser: gesture?.kind === 'erase' ? { at: gesture.at, r: ERASER_PX } : undefined,
       pieces: gesture?.kind === 'erase' && gesture.cut ? [...gesture.cut.values()].map(({ q, pieces }) => ({ q, strokes: pieces })) : undefined,
     });
     placeSelbar();
+    placePaste();
+  }
+
+  /** Dove si è toccato col lazo per incollare: lì sta il pulsante, e lì arriva la copia. */
+  let pasteAt: { q: Placed; at: XY } | null = null;
+  function placePaste() {
+    pasteBtn.hidden = !pasteAt;
+    if (!pasteAt) return;
+    const x = cam.x + (pasteAt.q.x + pasteAt.at.x) * cam.scale, y = cam.y + (pasteAt.q.y + pasteAt.at.y) * cam.scale;
+    pasteBtn.style.transform = `translate(${x - pasteBtn.offsetWidth / 2}px, ${Math.max(top(), y - pasteBtn.offsetHeight - 12)}px)`;
   }
 
   function placeSelbar() {
@@ -168,6 +227,7 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
     afterChange();
   }
   function afterChange() {
+    images.invalidate();
     lay = layout(doc.pages);
     refresh();
     setCam(cam); // una pagina tolta può lasciare la vista oltre la fine del quaderno
@@ -179,7 +239,7 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
     if (!selection) return;
     selection = null;
     hidden.clear();
-    schedule(true);
+    redraw();
   }
   function select(q: Placed, strokes: Stroke[]) {
     hidden.clear();
@@ -187,7 +247,7 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
     selection = { q, strokes, box: unionBox(strokes.map((s) => bbox(strokeOutline(s)))), dx: 0, dy: 0, k: 1 };
     fillSelbar(strokes);
     for (const s of strokes) hidden.add(s.id);
-    schedule(true);
+    redraw();
   }
   function recolorSelection(color: string, tool: Tool) {
     if (!selection) return;
@@ -199,6 +259,32 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
     if (!selection) return;
     commit({ before: selection.strokes, after: [] });
     clearSelection();
+  });
+  /** Tratti nuovi sulla pagina di `q`, uguali a `strokes` ma spostati: id nuovi, quindi sopra a tutto. */
+  const copiesOn = (q: Placed, strokes: Copied[], dx: number, dy: number): Stroke[] => strokes.map(({ tool, color, size, points }) =>
+    ({ id: doc.newStrokeId(), pageId: q.page.id, tool, color, size, points: points.map(([x, y, p]) => [x + dx, y + dy, p] as Point) }));
+  function addCopies(q: Placed, strokes: Stroke[]) {
+    commit({ before: [], after: strokes });
+    select(q, strokes); // la copia resta selezionata, pronta da trascinare
+  }
+  selDuplicate.addEventListener('click', () => {
+    if (selection) addCopies(selection.q, copiesOn(selection.q, selection.strokes, DUPLICATE_OFFSET, DUPLICATE_OFFSET));
+  });
+  selCopy.addEventListener('click', () => {
+    if (!selection) return;
+    copied = selection.strokes.map(({ tool, color, size, points }) => ({ tool, color, size, points }));
+    prefs.set(CLIPBOARD, copied);
+    selCopy.textContent = 'Copiato';
+    setTimeout(() => (selCopy.textContent = 'Copia'), 1500);
+  });
+  pasteBtn.addEventListener('click', () => {
+    const where = pasteAt, strokes = clipboard();
+    pasteAt = null;
+    schedule();
+    if (!where || !strokes?.length) return;
+    // Il centro della copia va dove si è toccato.
+    const b = bbox(strokes.flatMap((s) => s.points));
+    addCopies(where.q, copiesOn(where.q, strokes, where.at.x - (b.x + b.w / 2), where.at.y - (b.y + b.h / 2)));
   });
 
   // ---------- pagine ----------
@@ -236,11 +322,11 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
       b.addEventListener('click', () => { close(); fn(); });
       return b;
     };
-    const bgBtns = BACKGROUNDS.map(({ value, label }) => item(label, () => { doc.update({ background: value }); schedule(true); }));
+    const bgBtns = BACKGROUNDS.map(({ value, label }) => item(label, () => { doc.update({ background: value }); redraw(); }));
     bgBtns.forEach((b, i) => { b.className = 'pill'; b.setAttribute('aria-pressed', String(BACKGROUNDS[i].value === doc.notebook.background)); });
     const dark = h('input', { type: 'checkbox', role: 'switch' });
     dark.checked = !!doc.notebook.dark;
-    dark.addEventListener('change', () => { doc.update({ dark: dark.checked }); refresh(); schedule(true); });
+    dark.addEventListener('change', () => { doc.update({ dark: dark.checked }); refresh(); redraw(); });
     const close = openPopover(anchor,
       h('div', { class: 'label' }, `Pagina ${doc.pages.indexOf(q.page) + 1} di ${doc.pages.length}`),
       item('Inserisci pagina dopo questa', () => insertPageAfter(q)),
@@ -253,6 +339,7 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
 
   // ---------- penna e mouse ----------
   function startGesture(e: PointerEvent) {
+    pasteAt = null;
     const p = docPoint(e);
     const id = e.pointerId;
     const preset = toolbar.preset;
@@ -262,6 +349,7 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
       clearSelection();
       // Strumento, colore e spessore si fissano adesso: se durante il tratto si tocca la barra, il tratto non cambia.
       gesture = { kind: 'ink', id, q, points: [pointOf(e, q)], tool: preset.tool, color: preset.color, size: preset.size };
+      watchHold(e, true);
     } else if (toolbar.tool === 'eraser') {
       gesture = { kind: 'erase', id, erased: [], at: { x: e.clientX, y: e.clientY }, cut: toolbar.eraser === 'partial' ? new Map() : undefined };
       erase(e);
@@ -289,9 +377,41 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
     return lp.x >= b.x - m && lp.x <= b.x + b.w + m && lp.y >= b.y - m && lp.y <= b.y + b.h + m;
   }
 
+  // ---------- punta ferma: riga dritta ----------
+  const hold = { timer: 0, from: { x: 0, y: 0 } };
+  /** A ogni spostamento vero della punta il conto riparte; se resta ferma per HOLD_MS, si prova a raddrizzare. */
+  function watchHold(e: PointerEvent, restart = false) {
+    const g = gesture;
+    if (g?.kind !== 'ink' || g.straight) return;
+    if (!restart && Math.hypot(e.clientX - hold.from.x, e.clientY - hold.from.y) < HOLD_MOVE_PX) return;
+    hold.from = { x: e.clientX, y: e.clientY };
+    clearTimeout(hold.timer);
+    hold.timer = setTimeout(() => straighten(g), HOLD_MS);
+  }
+  function straighten(g: Extract<Gesture, { kind: 'ink' }>) {
+    if (gesture !== g || !nearlyStraight(g.points, STRAIGHT_MIN_PX / cam.scale, 4 / cam.scale)) return;
+    // Punti distanti come quelli scritti: lo spessore (simulato dalla velocità) resta quello del tratto.
+    let path = 0, steps = 0, pressure = 0;
+    g.points.forEach(([x, y, p], i) => {
+      pressure += p / g.points.length;
+      if (!i) return;
+      const d = Math.hypot(x - g.points[i - 1][0], y - g.points[i - 1][1]);
+      if (d) { path += d; steps++; }
+    });
+    g.straight = { step: Math.max(0.5, path / steps), pressure };
+    lineTo(g, g.points.at(-1)!);
+    g.ahead = undefined;
+    schedule();
+  }
+  function lineTo(g: Extract<Gesture, { kind: 'ink' }>, [x, y]: Point) {
+    const [ax, ay] = g.points[0];
+    g.points = straightLine({ x: ax, y: ay }, { x, y }, g.straight!.step, g.straight!.pressure);
+  }
+
   function moveGesture(e: PointerEvent) {
     const g = gesture!;
-    if (g.kind === 'ink') g.points.push(pointOf(e, g.q));
+    if (g.kind === 'ink' && g.straight) lineTo(g, pointOf(e, g.q));
+    else if (g.kind === 'ink') g.points.push(pointOf(e, g.q));
     else if (g.kind === 'erase') erase(e);
     else if (g.kind === 'lasso') {
       const lp = local(docPoint(e), g.q);
@@ -332,7 +452,7 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
         const next = c.pieces.flatMap((s) => cutStroke(s, lp, r, newId) ?? [s]);
         if (next.length !== c.pieces.length || next.some((s, i) => s !== c.pieces[i])) { c.pieces = next; hit = true; }
       }
-      if (hit) schedule(true);
+      if (hit) redraw(q.page.id);
       return;
     }
     for (const s of doc.strokesOn(q.page.id)) {
@@ -342,7 +462,7 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
         hit = true;
       }
     }
-    if (hit) schedule(true);
+    if (hit) redraw(q.page.id);
   }
 
   function endInk(g: Extract<Gesture, { kind: 'ink' }>) {
@@ -355,14 +475,22 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
     const stroke: Stroke = { id: doc.newStrokeId(), pageId: q.page.id, tool, color, size, points };
     // Si scrive sull'ultima pagina: se ne aggiunge una sotto. Stessa modifica del tratto, così "annulla" toglie entrambi.
     const last = doc.pages.at(-1)!;
-    commit({ before: [], after: [stroke], pageAdded: q.page === last ? blankPage(last.index + 1, last) : undefined });
+    if (q.page === last) return commit({ before: [], after: [stroke], pageAdded: blankPage(last.index + 1, last) });
+    // Il caso di ogni lettera: il tratto si aggiunge sopra la pagina già disegnata, senza ridisegnarla tutta.
+    doc.commit({ before: [], after: [stroke] });
+    refresh();
+    if (!drawNewStroke(pageCtx, cam, q, stroke, doc.notebook.dark, images)) redraw(q.page.id);
   }
 
   function endGesture(e?: PointerEvent) {
     const g = gesture;
     if (!g) return;
     gesture = null;
-    if (g.kind === 'ink') {
+    clearTimeout(hold.timer);
+    if (g.kind === 'ink' && g.straight) {
+      if (e?.type === 'pointerup') lineTo(g, pointOf(e, g.q));
+      endInk(g);
+    } else if (g.kind === 'ink') {
       if (e?.type === 'pointerup') {
         // L'ultimo campione: su pointerup la pressione vale 0, quindi si tiene quella del punto prima.
         const [x, y] = pointOf(e, g.q);
@@ -379,9 +507,12 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
       } else if (g.erased.length) {
         commit({ before: g.erased, after: [] });
         toolbar.returnToInk(); // cancellato qualcosa: si torna a scrivere con l'ultima penna
-      } else schedule(true);
+      } else redraw();
     } else if (g.kind === 'lasso') {
-      select(g.q, doc.strokesOn(g.q.page.id).filter((s) => lassoed(s, g.poly)));
+      const b = bbox(g.poly.map(({ x, y }) => [x, y]));
+      // Un tocco col lazo, senza tirarlo: se c'è qualcosa di copiato, lì si può incollare.
+      if (Math.max(b.w, b.h) * cam.scale < TAP_LASSO_PX && clipboard()) { clearSelection(); pasteAt = { q: g.q, at: g.poly[0] }; }
+      else select(g.q, doc.strokesOn(g.q.page.id).filter((s) => lassoed(s, g.poly)));
     } else if (selection) {
       const { q, box, dx, dy, k, strokes } = selection;
       if (dx || dy || k !== 1) {
@@ -477,6 +608,13 @@ export async function openEditor(root: HTMLElement, db: NotesDB, notebookId: str
     // La Pencil campiona a 240 Hz: gli eventi intermedi arrivano solo qui.
     const events = e.getCoalescedEvents?.() ?? [];
     for (const ev of events.length ? events : [e]) moveGesture(ev);
+    if (gesture.kind === 'ink' && !gesture.straight) {
+      watchHold(e);
+      // Le app native disegnano un pezzetto avanti alla punta, dove il sistema prevede che andrà: l'inchiostro
+      // le sta più vicino. Con la pressione dell'ultimo punto vero, se no la penna senza pressione cambierebbe aspetto.
+      const g = gesture, pressure = g.points.at(-1)![2];
+      g.ahead = (e.getPredictedEvents?.() ?? []).map((ev) => { const [x, y] = pointOf(ev, g.q); return [x, y, pressure] as Point; });
+    }
     schedule();
   });
 

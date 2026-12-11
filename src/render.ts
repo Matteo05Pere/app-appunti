@@ -1,5 +1,5 @@
 import type { Camera, XY } from './camera';
-import type { Box, Placed } from './geometry';
+import { boxOf, type Box, type Placed } from './geometry';
 import { alphaOf, inkColor, outline, paintOrder, strokeOutline, svgPath } from './ink';
 import { paper, paperColors } from './paper';
 import type { Background, PageRec, Point, Stroke, Tool } from './store';
@@ -47,29 +47,131 @@ export interface PageLayer {
   /** Tratti da non disegnare qui (gomma in corso, selezione del lazo: stanno sul canvas live). */
   hidden: Set<number>;
   pdfImage: (page: PageRec) => CanvasImageSource | undefined;
+  images: PageImages;
+  /** Lo zoom è fermo: le immagini fatte a un'altra scala si rifanno nitide (durante lo zoom si stirano). */
+  sharp: boolean;
+}
+
+/**
+ * Oltre questi pixel l'immagine di una pagina costa troppa memoria (molto zoomata): allora si disegnano
+ * direttamente i tratti, solo quelli sullo schermo, che da così vicino sono pochi.
+ */
+const MAX_IMAGE_PIXELS = 12_000_000;
+
+/**
+ * Le pagine visibili già disegnate (carta, PDF, tratti) come immagini alla scala dello schermo.
+ * Scorrere e zoomare ricopiano l'immagine, e un tratto nuovo ci si aggiunge sopra: ridisegnare ogni volta
+ * tutti i tratti di una pagina piena (~1.400) costa ~70 ms, 4 fotogrammi fermi a ogni lettera.
+ */
+export class PageImages {
+  private images = new Map<string, { canvas: HTMLCanvasElement; px: number; fresh: boolean }>();
+
+  /** Il contenuto è cambiato: la pagina (o tutte) si ridisegna la prossima volta che serve. */
+  invalidate(pageId?: string) {
+    for (const [id, im] of this.images) if (!pageId || id === pageId) im.fresh = false;
+  }
+
+  /** Tratto di penna appena scritto: si aggiunge sopra l'immagine (se non è aggiornata, la si rifà comunque con lui). */
+  add(page: PageRec, s: Stroke, dark?: boolean) {
+    const im = this.images.get(page.id);
+    if (!im?.fresh) return;
+    const ctx = im.canvas.getContext('2d')!;
+    ctx.setTransform(im.px, 0, 0, im.px, 0, 0);
+    fillStroke(ctx, s, darkOn(page, dark));
+  }
+
+  /** L'immagine aggiornata della pagina, o undefined se a questa scala sarebbe troppo grande. */
+  get(page: PageRec, px: number, sharp: boolean, draw: (ctx: CanvasRenderingContext2D) => void): HTMLCanvasElement | undefined {
+    if (page.w * px * page.h * px > MAX_IMAGE_PIXELS) { this.drop(page.id); return undefined; }
+    let im = this.images.get(page.id);
+    if (im && im.fresh && (im.px === px || !sharp)) return im.canvas;
+    if (!im) this.images.set(page.id, (im = { canvas: document.createElement('canvas'), px, fresh: false }));
+    im.canvas.width = Math.ceil(page.w * px);
+    im.canvas.height = Math.ceil(page.h * px);
+    const ctx = im.canvas.getContext('2d')!;
+    ctx.setTransform(px, 0, 0, px, 0, 0);
+    draw(ctx);
+    im.px = px;
+    im.fresh = true;
+    return im.canvas;
+  }
+
+  /** Tiene solo le immagini delle pagine in vista: le altre occupano memoria e basta. */
+  keep(pageIds: Set<string>) {
+    for (const id of this.images.keys()) if (!pageIds.has(id)) this.drop(id);
+  }
+
+  private drop(id: string) {
+    const im = this.images.get(id);
+    if (!im) return;
+    im.canvas.width = im.canvas.height = 0; // Safari libera la memoria del canvas solo così
+    this.images.delete(id);
+  }
 }
 
 export function drawPages(ctx: CanvasRenderingContext2D, cam: Camera, layer: PageLayer) {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height); // il piano di lavoro è lo sfondo CSS (--desk)
+  const shown = new Set<string>();
   for (const q of layer.placed) {
     if (!visible(q, layer.view)) continue;
+    shown.add(q.page.id);
     const { w, h } = q.page;
-    const dark = darkOn(q.page, layer.dark);
     ctx.save();
     enterPage(ctx, cam, q);
     ctx.fillStyle = '#0000001a';
     ctx.fillRect(1, 2, w, h);
-    ctx.beginPath();
-    ctx.rect(0, 0, w, h);
-    ctx.clip();
-    ctx.fillStyle = paperColors(dark).fill;
-    ctx.fillRect(0, 0, w, h);
-    const img = q.page.pdf && layer.pdfImage(q.page);
-    if (img) ctx.drawImage(img, 0, 0, w, h);
-    else if (!q.page.pdf) drawPaper(ctx, layer.background, dark, w, h);
-    for (const s of paintOrder(layer.strokesOf(q.page.id))) if (!layer.hidden.has(s.id)) fillStroke(ctx, s, dark);
+    const px = cam.scale * devicePixelRatio;
+    const image = layer.images.get(q.page, px, layer.sharp, (c) => drawPage(c, q.page, layer));
+    if (image && image.width === Math.ceil(w * px)) {
+      // Alla stessa scala: copia pixel per pixel, su pixel interi (nitida, e la copia più veloce).
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(image, Math.round(devicePixelRatio * (cam.x + q.x * cam.scale)), Math.round(devicePixelRatio * (cam.y + q.y * cam.scale)));
+    } else if (image) ctx.drawImage(image, 0, 0, w, h); // durante lo zoom: stirata, poi si rifà nitida
+    else {
+      ctx.beginPath();
+      ctx.rect(0, 0, w, h);
+      ctx.clip();
+      drawPage(ctx, q.page, layer, { x: layer.view.x - q.x, y: layer.view.y - q.y, w: layer.view.w, h: layer.view.h });
+    }
     ctx.restore();
+  }
+  layer.images.keep(shown);
+}
+
+/**
+ * Tratto di penna appena scritto: si aggiunge sopra, sullo schermo e nell'immagine della pagina, senza ridisegnare
+ * nient'altro. Falso per l'evidenziatore, che va sotto la penna: allora la pagina va ridisegnata.
+ */
+export function drawNewStroke(ctx: CanvasRenderingContext2D, cam: Camera, q: Placed, s: Stroke, dark: boolean | undefined, images: PageImages) {
+  if (s.tool === 'highlighter') return false;
+  images.add(q.page, s, dark);
+  ctx.save();
+  enterPage(ctx, cam, q);
+  ctx.beginPath();
+  ctx.rect(0, 0, q.page.w, q.page.h);
+  ctx.clip();
+  fillStroke(ctx, s, darkOn(q.page, dark));
+  ctx.restore();
+  return true;
+}
+
+/** Carta, PDF e tratti della pagina, in coordinate della pagina; con `only`, solo i tratti che cadono lì dentro. */
+function drawPage(ctx: CanvasRenderingContext2D, page: PageRec, layer: PageLayer, only?: Box) {
+  const { w, h } = page;
+  const dark = darkOn(page, layer.dark);
+  ctx.fillStyle = paperColors(dark).fill;
+  ctx.fillRect(0, 0, w, h);
+  const img = page.pdf && layer.pdfImage(page);
+  if (img) ctx.drawImage(img, 0, 0, w, h);
+  else if (!page.pdf) drawPaper(ctx, layer.background, dark, w, h);
+  for (const s of paintOrder(layer.strokesOf(page.id))) {
+    if (layer.hidden.has(s.id)) continue;
+    if (only) {
+      const b = boxOf(s), m = s.size;
+      if (b.x - m > only.x + only.w || b.x + b.w + m < only.x || b.y - m > only.y + only.h || b.y + b.h + m < only.y) continue;
+    }
+    fillStroke(ctx, s, dark);
   }
 }
 

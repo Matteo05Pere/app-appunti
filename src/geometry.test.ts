@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { PAGE_GAP, bbox, cutStroke, erasedByScribble, inPolygon, isScribble, lassoed, layout, pageAt, scribbled, touches, transform } from './geometry';
+import { PAGE_GAP, bbox, cutStroke, erasedByScribble, inPolygon, isScribble, lassoed, layout, pageAt, scribbled, touches, transform, nearlyStraight, straightLine } from './geometry';
 import type { PageRec, Point, Stroke } from './store';
 import ciao from './fixtures/scarabocchio-ciao.json';
 
@@ -145,6 +145,13 @@ test('scarabocchio su una parola lunga con poche passate, più distanti che alte
   }
 });
 
+test('scarabocchio su una parola lunga mezza pagina con 4, 5, 6 passate: la cancella tutta', () => {
+  const long = [0, 66, 132, 198, 264, 330].flatMap((dx) => ciaoAt(dx)); // 6 volte "ciao", lunga 384 e alta 20
+  for (const passes of [4, 5, 6]) {
+    expect(erases(quickUpDown(passes, 22, long), long), `${passes} passate`).toBe(36);
+  }
+});
+
 test('scarabocchio basso, a metà delle lettere: lo riconosce e cancella le lettere che attraversa', () => {
   // Possono restare il puntino della "i", che sta sopra, e il pezzetto della "c" che sporge sotto.
   for (const passes of [4, 5, 6]) expect(erases(quickUpDown(passes, 10), ciaoAt()), `${passes} passate`).toBeGreaterThanOrEqual(4);
@@ -199,4 +206,27 @@ test('gomma parziale: taglia il tratto in due dove passa, anche tra due campioni
   expect(cutStroke(stroke([[0, 0], [100, 0]], 2), { x: 50, y: 20 }, 5, () => id++)).toBeNull(); // non lo tocca
   expect(cutStroke(stroke([[0, 0], [100, 0]], 2), { x: 98, y: 0 }, 5, () => id++)).toHaveLength(1); // solo la punta
   expect(cutStroke(stroke([[10, 10]]), { x: 10, y: 10 }, 5, () => id++)).toEqual([]); // un puntino sparisce
+});
+
+test('tenere ferma la penna: si raddrizza una riga quasi dritta e lunga, non una lettera o una curva', () => {
+  const wobbly = sample((u) => [100 + u * 200, 100 + Math.sin(u * 9) * 3 + u * 40]); // riga storta e un po' tremolante
+  expect(nearlyStraight(wobbly, 40, 3)).toBe(true);
+  expect(nearlyStraight(sample((u) => [100 + u * 20, 100 + u * 2]), 40, 3)).toBe(false); // corta: una lettera
+  const arc = (deg: number) => sample((u) => [200 + 60 * Math.cos(Math.PI / 2 + u * deg * Math.PI / 180), 100 - 60 * Math.sin(Math.PI / 2 + u * deg * Math.PI / 180)]);
+  expect(nearlyStraight(arc(180), 40, 3)).toBe(false); // "C"
+  expect(nearlyStraight(arc(60), 40, 3)).toBe(false); // curva larga
+  expect(nearlyStraight(sample((u) => [100 + u * 200, 100 + Math.sin(u * 2 * Math.PI) * 30]), 40, 3)).toBe(false); // "S" sdraiata
+  expect(nearlyStraight([...sample((u) => [100, 100 + u * 100]), ...sample((u) => [100 + u * 100, 200])], 40, 3)).toBe(false); // "L"
+  expect(nearlyStraight([...sample((u) => [100 + u * 200, 100]), ...sample((u) => [300 - u * 150, 100])], 40, 3)).toBe(false); // avanti e indietro
+});
+
+test('riga dritta: quasi orizzontale o verticale diventa perfetta, obliqua resta obliqua', () => {
+  const line = (bx: number, by: number) => straightLine({ x: 0, y: 0 }, { x: bx, y: by }, 5, 0.5);
+  expect(line(200, 12).at(-1)).toEqual([200, 0, 0.5]); // 3,4° → orizzontale
+  expect(line(-200, -12).at(-1)).toEqual([-200, 0, 0.5]);
+  expect(line(10, 150).at(-1)).toEqual([0, 150, 0.5]); // verticale
+  expect(line(100, 60).at(-1)).toEqual([100, 60, 0.5]); // 31°: resta così
+  const pts = line(200, 12);
+  expect(pts).toHaveLength(41); // un punto ogni 5
+  expect(pts.every(([, y]) => y === 0)).toBe(true);
 });

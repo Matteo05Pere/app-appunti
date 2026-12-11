@@ -10,19 +10,27 @@ const TOOLS: { tool: ToolName; label: string }[] = [
 ];
 
 /** Colori rapidi nel pannello della penna (gli altri dal selettore dell'iPad). */
+/**
+ * Colori rapidi, a righe di `PALETTE_COLS` per tinta. I primi colori di sempre tengono il loro codice:
+ * è così che tratti e penne già salvati ritrovano il loro nome.
+ */
 export const PALETTE: Record<Tool, { color: string; label: string }[]> = {
   pen: [
-    { color: '#1c1c1e', label: 'Nero' }, { color: '#1f4e9c', label: 'Blu scuro' }, { color: '#2f80ed', label: 'Azzurro' },
-    { color: '#d93025', label: 'Rosso' }, { color: '#188038', label: 'Verde' }, { color: '#e8710a', label: 'Arancione' },
-    { color: '#8e24aa', label: 'Viola' }, { color: '#80868b', label: 'Grigio' },
+    { color: '#1c1c1e', label: 'Nero' }, { color: '#80868b', label: 'Grigio' }, { color: '#795548', label: 'Marrone' }, { color: '#b8860b', label: 'Ocra' },
+    { color: '#d93025', label: 'Rosso' }, { color: '#9b1b30', label: 'Bordeaux' }, { color: '#d81b60', label: 'Rosa' }, { color: '#e8710a', label: 'Arancione' },
+    { color: '#188038', label: 'Verde' }, { color: '#1b5e20', label: 'Verde scuro' }, { color: '#00897b', label: 'Verde acqua' }, { color: '#8e24aa', label: 'Viola' },
+    { color: '#283593', label: 'Blu notte' }, { color: '#1f4e9c', label: 'Blu scuro' }, { color: '#2f80ed', label: 'Azzurro' }, { color: '#039be5', label: 'Celeste' },
   ],
   highlighter: [
-    { color: '#ffe94d', label: 'Giallo' }, { color: '#7ee081', label: 'Verde' }, { color: '#ff8fc7', label: 'Rosa' },
-    { color: '#7cc4ff', label: 'Azzurro' }, { color: '#ffb35c', label: 'Arancione' }, { color: '#c79bff', label: 'Viola' },
+    { color: '#ffe94d', label: 'Giallo' }, { color: '#ffb35c', label: 'Arancione' }, { color: '#ff8fc7', label: 'Rosa' }, { color: '#c79bff', label: 'Viola' }, { color: '#7cc4ff', label: 'Azzurro' },
+    { color: '#7ee081', label: 'Verde' }, { color: '#d6f05a', label: 'Lime' }, { color: '#5fe0d0', label: 'Turchese' }, { color: '#ff8a80', label: 'Corallo' }, { color: '#c8c8cc', label: 'Grigio' },
   ],
 };
+export const PALETTE_COLS: Record<Tool, number> = { pen: 4, highlighter: 5 };
 const MAX_PRESETS = 8;
 const NAMES: Record<Tool, string> = { pen: 'Penna', highlighter: 'Evidenziatore' };
+const NEW: Record<Tool, string> = { pen: 'Nuova penna', highlighter: 'Nuovo evidenziatore' };
+const THIS: Record<Tool, string> = { pen: 'questa penna', highlighter: 'questo evidenziatore' };
 
 /** Gomma: `stroke` toglie il tratto intero (predefinita), `partial` solo la parte che tocca. */
 export type EraserMode = 'stroke' | 'partial';
@@ -150,20 +158,18 @@ export class Toolbar {
     if (tool !== 'pen' && tool !== 'highlighter') return this.row.replaceChildren();
     const mine = this.presets.filter((p) => p.tool === tool);
     const active = this.activeOf(tool);
-    const add = iconButton(icons.plus, `Nuova ${NAMES[tool].toLowerCase()}`, { class: 'icon add' });
+    const add = iconButton(icons.plus, NEW[tool], { class: 'icon add' });
     add.addEventListener('click', () => this.addPreset(tool));
     this.row.replaceChildren(...mine.map((p) => this.presetButton(p, p === active)), ...(mine.length < MAX_PRESETS ? [add] : []));
   }
 
   private presetButton(p: Preset, active: boolean) {
-    const r = SIZE_RANGE[p.tool];
     const name = PALETTE[p.tool].find((c) => c.color === p.color)?.label ?? 'colore personalizzato';
     const b = h('button', {
       type: 'button', class: `preset ${p.tool}`, 'aria-pressed': String(active),
       'aria-label': `${NAMES[p.tool]} ${name}, spessore ${p.size}${active ? ' (tocca di nuovo per cambiarla)' : ''}`,
     }, h('span', { class: 'tip' }));
     b.style.setProperty('--c', inkColor(p.color, this.dark));
-    b.style.setProperty('--s', `${5 + ((p.size - r.min) / (r.max - r.min)) * 15}px`);
     b.addEventListener('click', () => {
       if (active) return this.openPanel();
       this.state.active[p.tool] = p.id;
@@ -242,12 +248,12 @@ export class Toolbar {
     // Dopo update: la fila è stata ridisegnata, il pulsante da cui misurare è quello nuovo.
     const anchor = this.row.querySelector<HTMLElement>('[aria-pressed=true]')!;
 
-    const remove = h('button', { type: 'button', class: 'menu-item danger-text' }, `Elimina questa ${NAMES[p.tool].toLowerCase()}`);
+    const remove = h('button', { type: 'button', class: 'menu-item danger-text' }, `Elimina ${THIS[p.tool]}`);
     remove.disabled = this.presets.filter((q) => q.tool === p.tool).length <= 1;
     const close = openPopover(anchor,
       h('div', { class: 'label' }, NAMES[p.tool]),
       preview,
-      h('div', { class: 'palette' }, ...swatches),
+      h('div', { class: 'palette', style: `--cols: ${PALETTE_COLS[p.tool]}` }, ...swatches),
       h('label', { class: 'more-colors' }, picker, 'Altri colori…'),
       h('label', { class: 'size' }, h('span', { class: 'label' }, 'Spessore'), slider),
       remove);

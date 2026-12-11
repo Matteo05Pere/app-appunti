@@ -52,8 +52,9 @@ function distToSegment(p: XY, a: Point, b: Point) {
   return Math.hypot(p.x - (a[0] + t * dx), p.y - (a[1] + t * dy));
 }
 
+/** Rettangolo dei punti del tratto (senza lo spessore), calcolato una volta sola. */
 const boxes = new WeakMap<Stroke, Box>();
-const boxOf = (s: Stroke) => {
+export const boxOf = (s: Stroke) => {
   let b = boxes.get(s);
   if (!b) boxes.set(s, (b = bbox(s.points)));
   return b;
@@ -157,7 +158,7 @@ export function isScribble(points: readonly Point[]): boolean {
   // sopra una parola fa 4-6 passate distanti quasi quanto sono alte. Sotto 1, perché in un cerchio sono distanti
   // proprio quanto alte. Su una parola lunga le passate stanno anche più distanti che alte: vanno bene se avanzano
   // tutte nello stesso verso. Una "wwww" scritta così resta inchiostro: non copre nessun tratto (vedi erasedByScribble).
-  return scribbleAlong(points, mx, my, th, 0.2, 0) || scribbleAlong(points, mx, my, th + Math.PI / 2, 0.9, 2.5);
+  return scribbleAlong(points, mx, my, th, 0.2, 0) || scribbleAlong(points, mx, my, th + Math.PI / 2, 0.9, 6);
 }
 
 /**
@@ -214,4 +215,33 @@ function scribbleAlong(points: readonly Point[], mx: number, my: number, th: num
   // Girando attorno a una parola le due metà del giro partono e arrivano a metà: non avanzano.
   const way = Math.sign(advances[0]);
   return gap < sparse * range && advances.every((d) => d * way >= 0.3 * gap);
+}
+
+/**
+ * Tratto tenuto fermo alla fine: va raddrizzato se è lungo almeno `minLen` e quasi dritto già da sé. Nessun punto
+ * più lontano dalla riga di `slack` più il 6% della lunghezza, e senza giri o ritorni indietro: una "C", una "S",
+ * una "L" su cui ci si ferma a pensare restano come sono.
+ */
+export function nearlyStraight(points: readonly Point[], minLen: number, slack: number): boolean {
+  const a = points[0], b = points.at(-1)!;
+  const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  if (len < minLen) return false;
+  let path = 0;
+  for (let i = 1; i < points.length; i++) path += Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1]);
+  const tol = slack + 0.06 * len;
+  return path <= 1.25 * len && points.every(([x, y]) => distToSegment({ x, y }, a, b) <= tol);
+}
+
+/** Entro questi gradi da orizzontale o verticale, la riga diventa perfettamente orizzontale o verticale. */
+const SNAP_DEG = 5;
+
+/** Riga dritta da `a` verso `b`, con punti ogni `step` (lo spessore simulato dipende dalla distanza tra i punti). */
+export function straightLine(a: XY, b: XY, step: number, pressure: number): Point[] {
+  let { x, y } = b;
+  const deg = Math.abs(Math.atan2(y - a.y, x - a.x) * 180 / Math.PI) % 90;
+  if (deg < SNAP_DEG || deg > 90 - SNAP_DEG) {
+    if (Math.abs(x - a.x) >= Math.abs(y - a.y)) y = a.y; else x = a.x;
+  }
+  const n = Math.max(1, Math.round(Math.hypot(x - a.x, y - a.y) / step));
+  return Array.from({ length: n + 1 }, (_, i) => [a.x + ((x - a.x) * i) / n, a.y + ((y - a.y) * i) / n, pressure] as Point);
 }
